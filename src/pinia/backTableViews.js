@@ -198,7 +198,7 @@ export const useBackTableViewsStore = defineStore('backTableViews', () => {
                   }
                 : undefined;
              const newData = await loadTableView(tableViewId, parameters, loadOptions);
-            if (!newData) {
+             if (!newData) {
                  return;
             }
 
@@ -247,7 +247,7 @@ export const useBackTableViewsStore = defineStore('backTableViews', () => {
             finishLoadingSuccess(tableViewId);
              return newData;
         } catch (error) {
-            finishLoadingError(tableViewId, error);
+             finishLoadingError(tableViewId, error);
              throw error;
         }
     }

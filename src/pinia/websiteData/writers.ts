@@ -1,6 +1,6 @@
 import type { StoreRegistry } from '@/pinia/storeRegistry';
 import type { WebsiteDataStateRefs } from './state';
- import type { Collection, Workflow, Formula, LibraryItem, LibraryComponent } from '../entities';
+ import type { Collection, Workflow, Formula, LibraryItem, LibraryComponent, Library, CssRule } from '../entities';
 import type {
     DataRecord,
     ComponentKind,
@@ -137,7 +137,9 @@ export function useWebsiteDataWriters({
         PLUGINS
     \================================================================================================*/
         addPlugin(plugin: Plugin): void {
-            const pluginIndexFound = stateRefs.plugins.value.findIndex(elem => elem.name === plugin.name);
+            const pluginIndexFound = stateRefs.plugins.value.findIndex(elem => {
+                 return elem.name === plugin.name;
+            });
             if (pluginIndexFound !== -1) {
                 const pluginFound = stateRefs.plugins.value[pluginIndexFound];
                 const pluginMerge = pluginFound.isDev ? { ...pluginFound, ...plugin } : { ...plugin, ...pluginFound };

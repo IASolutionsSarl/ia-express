@@ -9,7 +9,7 @@ import { reactive, computed, provide, onMounted, watch } from 'vue';
 
  
 export default {
-    setup() {
+     setup() {
         const wwFrontState = reactive({
             lang: computed(() => wwLib.store.front.lang),
             pageId: computed(() => wwLib.store.websiteData.pageId),

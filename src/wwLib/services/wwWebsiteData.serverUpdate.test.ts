@@ -4,7 +4,6 @@ import { initialize, dispose } from '@/_manager/services/socket.services.js';
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), reload: vi.fn(), waiting: vi.fn() }));
 vi.mock('@/helpers/loadEditor.js', () => ({ default: vi.fn() }));
-vi.mock('@/_common/helpers/data/collections.js', () => ({ fetchStaticCollectionsData: vi.fn() }));
 vi.mock('@/_manager/helpers/projectIdentifier', () => ({ getProjectIdentifierFromHostname: () => 'project' }));
 vi.mock('@/_manager/services/newApi', () => ({
     default: {

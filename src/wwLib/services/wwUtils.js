@@ -141,7 +141,7 @@ export default {
             ...(options.charset ? { defer: options.charset } : {}),
             ...(options?.attributes || {}),
         };
-        wwLib.wwApp.addScriptToHead(options.link, attributes, { once: !allowMultipleAdd, editor: options.manager });
+        wwLib.wwApp.addScriptToHead(options.link, attributes, { once: !allowMultipleAdd });
     },
 
  

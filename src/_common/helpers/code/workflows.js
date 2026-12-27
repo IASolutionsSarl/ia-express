@@ -13,11 +13,16 @@ import { betterFetch } from '@better-fetch/fetch';
 import integrationsCore from '@/extensions/integrations/index.js';
 
  
+function resultStore(context) {
+     return wwLib.store.data;
+}
+
+ 
 export async function executeWorkflow(
     workflow,
     { context = {}, event = {}, callstack = [], isError, executionContext = {}, internal } = {}
 ) {
- 
+  
     let error, result;
     if (!workflow) return {};
     callstack = [...callstack, workflow.id];
@@ -61,7 +66,7 @@ export async function executeWorkflow(
         if (internal) {
             set(context.component, `workflowsResults.${workflow.id}.error`, convertErrorToObject(error));
         } else {
-            await wwLib.store.data.setWorkflowError({
+            await resultStore(context).setWorkflowError({
                 workflowId: workflow.id,
                 value: convertErrorToObject(error),
             });
@@ -84,18 +89,18 @@ export async function executeWorkflow(
                 })
             );
         });
-         return { error, result: errorResult };
+        result = errorResult;
     }
 
      return { error, result };
 }
 
-function cleanupScopedWorkflowVariables(workflowId, scopeId, internal, context) {
-    if (!scopeId) return;
+function cleanupScopedWorkflowVariables(workflowId, scopeId, internal, context, executionContext) {
+     if (!scopeId) return;
 
     const variables = internal
         ? context?.component?.workflowsResults?.[workflowId]?.variables
-        : wwLib.store.data.workflowResultsById[workflowId]?.variables;
+        : resultStore(context).workflowResultsById[workflowId]?.variables;
 
     if (!variables) return;
 
@@ -104,7 +109,7 @@ function cleanupScopedWorkflowVariables(workflowId, scopeId, internal, context) 
             if (internal) {
                 delete context.component.workflowsResults[workflowId].variables[actionId];
             } else {
-                wwLib.store.data.deleteWorkflowVariable({ workflowId, actionId });
+                resultStore(context).deleteWorkflowVariable({ workflowId, actionId });
             }
         }
     }
@@ -115,7 +120,7 @@ export async function executeWorkflowActions(
     actionId,
     { context, event, callstack = [], isError, queue = [], executionContext, internal, returnResult, scopeId = null }
 ) {
-    try {
+     try {
         if (!workflow || !actionId) return {};
         const action = workflow.actions[actionId];
         if (!action) return {};
@@ -125,7 +130,7 @@ export async function executeWorkflowActions(
             ...context,
             workflow: internal
                 ? context?.component?.workflowsResults?.[workflow.id]
-                : wwLib.store.data.workflowResultsById[workflow.id],
+                : resultStore(context).workflowResultsById[workflow.id],
         };
 
         const { result, stop, breakLoop } = await executeWorkflowAction(workflow, actionId, {
@@ -161,7 +166,7 @@ export async function executeWorkflowActions(
                 returnResult,
                 scopeId: branchScopeId,
             });
-            cleanupScopedWorkflowVariables(workflow.id, branchScopeId, internal, localContext);
+            cleanupScopedWorkflowVariables(workflow.id, branchScopeId, internal, localContext, executionContext);
             return branchResult;
         } else if (action.next) {
             return await executeWorkflowActions(workflow, action.next, {
@@ -212,7 +217,7 @@ export async function executeWorkflowAction(
         scopeId = null,
     }
 ) {
-    let result, stop, breakLoop;
+     let result, stop, breakLoop;
     if (!workflow || !actionId) return { result };
 
  
@@ -221,7 +226,7 @@ export async function executeWorkflowAction(
             ...context,
             workflow: internal
                 ? context?.component?.workflowsResults[workflow.id]
-                : wwLib.store.data.workflowResultsById[workflow.id],
+                : resultStore(context).workflowResultsById[workflow.id],
         };
     }
 
@@ -234,10 +239,12 @@ export async function executeWorkflowAction(
             throwError: workflowCapabilities.throwOnConfigFormulaError,
         });
 
+ 
     function logActionInformation(type, log, meta = {}) {
         if (fromFunction) return;
      }
 
+ 
     if (!fromFunction) {
  
         if (!standalone && action.disabled) {
@@ -282,7 +289,7 @@ export async function executeWorkflowAction(
         return setResolvedConfig(path, getValue(rawValue, localContext, options));
     }
 
-    try {
+     try {
         switch (_actionType) {
             case 'custom-js': {
                 if (!action.code) throw new Error('No custom code defined.');
@@ -304,7 +311,7 @@ export async function executeWorkflowAction(
                     if (internal) {
                         currentVar = context?.component?.workflowsResults?.[workflow.id]?.variables?.[action.varId];
                     } else {
-                        currentVar = wwLib.store.data.workflowResultsById[workflow.id]?.variables?.[action.varId];
+                        currentVar = resultStore(context).workflowResultsById[workflow.id]?.variables?.[action.varId];
                     }
                     if (!currentVar) throw new Error('Workflow variable not found. Create it first.');
 
@@ -321,7 +328,7 @@ export async function executeWorkflowAction(
                             newValue
                         );
                     } else {
-                        wwLib.store.data.setWorkflowVariable({
+                        resultStore(context).setWorkflowVariable({
                             workflowId: workflow.id,
                             actionId: action.varId,
                             value: newValue,
@@ -380,9 +387,10 @@ export async function executeWorkflowAction(
                                 initialValue
                             );
                         } else {
-                            const currentVar = wwLib.store.data.workflowResultsById[workflow.id]?.variables?.[varId];
+                            const currentVar =
+                                resultStore(context).workflowResultsById[workflow.id]?.variables?.[varId];
                             if (currentVar) {
-                                wwLib.store.data.setWorkflowVariable({
+                                resultStore(context).setWorkflowVariable({
                                     workflowId: workflow.id,
                                     actionId: varId,
                                     value: initialValue,
@@ -438,7 +446,7 @@ export async function executeWorkflowAction(
                         scopeId,
                     });
                 } else {
-                    wwLib.store.data.setWorkflowVariable({
+                    resultStore(context).setWorkflowVariable({
                         workflowId: workflow.id,
                         actionId: action.id,
                         value,
@@ -556,7 +564,7 @@ export async function executeWorkflowAction(
                 break;
             }
             case 'change-page': {
-                if (action.navigateMode === 'external') {
+                 if (action.navigateMode === 'external') {
                     const externalUrl = resolveConfig('externalUrl', action.externalUrl, context, { event });
 
                      /* wwFront:start */
@@ -615,9 +623,9 @@ export async function executeWorkflowAction(
                 }
                 const section = resolveConfig('section', action.section, context, { event });
                 const hash = wwLib.wwUtils.sanitize(wwLib.store.websiteData.resolveSectionTitle(section) || section);
-                wwLib.wwApp.goTo(href, queries, {
+                 wwLib.wwApp.goTo(href, queries, {
                     openInNewTab: action.openInNewTab,
-                    hash: hash ? `#${hash}` : null,
+                     hash: hash ? `#${hash}` : null,
                 });
                 break;
             }
@@ -747,20 +755,24 @@ export async function executeWorkflowAction(
                 for (const file of files) {
                     if (!file || !file.name) continue;
 
-                    const { data } = await uploadClient.post(
-                        `${wwLib.wwApiRequests._getApiUrl()}/designs/${designId}/user-files`,
-                        {
-                            name: file.name.replace(/[#!@$%^&*()+=\[\]{};':"\\|,<>\? \/]/g, '_'), // Replace problematic characters with underscores
-                            type: file.type || file.mimeType,
-                            size: file.size,
-                            tag: `${
-                                resolveConfig('fileTag', action.fileTag, context, {
-                                    event,
-                                    recursive: false,
-                                }) || ''
-                            }`,
-                        }
-                    );
+                    const metadata = {
+                        name: file.name.replace(/[#!@$%^&*()+=\[\]{};':"\\|,<>\? \/]/g, '_'), // Replace problematic characters with underscores
+                        type: file.type || file.mimeType,
+                        size: file.size,
+                        tag: `${
+                            resolveConfig('fileTag', action.fileTag, context, {
+                                event,
+                                recursive: false,
+                            }) || ''
+                        }`,
+                    };
+                    const data =
+                               (
+                                  await uploadClient.post(
+                                      `${wwLib.wwApiRequests._getApiUrl()}/designs/${designId}/user-files`,
+                                      metadata
+                                  )
+                              ).data;
 
                     const handleFileProgress = data => {
                         const fileProgress = (data.loaded / data.total) * 100;
@@ -890,10 +902,8 @@ export async function executeWorkflowAction(
                     });
 
                     try {
-                        await wwServerClient('/ww/storage/files/signed-url/upload/confirm', {
-                            method: 'PATCH',
-                            body: { signedUploadUrl: urls[file.name] },
-                        });
+                        const confirm = { method: 'PATCH', body: { signedUploadUrl: urls[file.name] } };
+                         await wwServerClient('/ww/storage/files/signed-url/upload/confirm', confirm);
                     } catch (error) {
                         if (error?.status !== 404) {
                             throw error;
@@ -913,7 +923,7 @@ export async function executeWorkflowAction(
                     libraryComponentIdentifier: executionContext?.libraryComponentIdentifier,
                     parentExecutionId: executionContext?.executionId,
                 };
-
+ 
                 if (!workflow) throw new Error('Workflow not found.');
 
                 const parameters = {};
@@ -954,7 +964,7 @@ export async function executeWorkflowAction(
                     workflow = wwLib.store.data.frontendWorkflows[_workflowId];
                 }
                 if (!workflow) throw new Error('Workflow not found.');
-
+ 
                 const parameters = {};
                 for (const paramName of Object.keys(action.parameters || {})) {
                     parameters[paramName] = getValue(action.parameters[paramName], context, { event });
@@ -966,7 +976,7 @@ export async function executeWorkflowAction(
                         parameters,
                         workflow: action.internal
                             ? context?.component?.workflowsResults?.[_workflowId] || {}
-                            : wwLib.store.data.workflowResultsById[_workflowId],
+                            : resultStore(context).workflowResultsById[_workflowId],
                     },
                     event,
                     callstack,
@@ -989,17 +999,18 @@ export async function executeWorkflowAction(
             case 'call-agent': {
                 const args = resolveConfig('args', action.args || {}, context, { event });
                 if (args.files) args.files = await Promise.all([args.files].flat().filter(Boolean).map(toAgentFile));
-                const url = `/ww/agents/${action.type.split(':')[1]}/run`;
+                const agentId = action.type.split(':')[1];
+                const url = `/ww/agents/${agentId}/run`;
                 try {
-                    // Streamed, the answer comes as `text` and `tool-result` chunks, then a `result` or `error` one, for the
-                    // action's loop.
-                    result = args.__wwstream
-                        ? await requestWithOptionalSSE({
-                              url,
-                              requestOptions: { method: 'POST', body: args },
-                              stream: true,
-                          })
-                        : await wwServerClient(url, { method: 'POST', body: args });
+                         // Streamed, the answer comes as `text` and `tool-result` chunks, then a `result` or `error` one, for the
+                        // action's loop.
+                        result = args.__wwstream
+                            ? await requestWithOptionalSSE({
+                                  url,
+                                  requestOptions: { method: 'POST', body: args },
+                                  stream: true,
+                              })
+                            : await wwServerClient(url, { method: 'POST', body: args });
                 } catch (error) {
                     // The server explains a refusal (access rules, a quota reached): the user reads that, not the status.
                     const reason = error?.error?.error;
@@ -1038,9 +1049,12 @@ export async function executeWorkflowAction(
             case 'execute-dropzone-workflow': {
                 if (!action.workflowId) throw new Error('No workflow selected.');
                 const parameters = resolveConfig('parameters', action.parameters, context, { event });
-                const execution = await context?.dropzone?.methods?.executeWorkflow(action.workflowId, parameters, {
-                    parentExecutionId: executionContext?.executionId,
-                });
+                const childOptions = { parentExecutionId: executionContext?.executionId };
+                 const execution = await context?.dropzone?.methods?.executeWorkflow(
+                    action.workflowId,
+                    parameters,
+                    childOptions
+                );
                 result = execution.result;
                 if (execution.error) {
                     throw execution.error;
@@ -1096,10 +1110,10 @@ export async function executeWorkflowAction(
                 // Without this, the result is only written after the whole switch completes (below),
                 // i.e. too late for the branches that run inside this case.
                 const persistTryCatchResult = () => {
-                    if (internal) {
+                     if (internal) {
                         set(context.component, `workflowsResults.${workflow.id}.${actionId}.result`, result);
                     } else {
-                        wwLib.store.data.setWorkflowActionResult({
+                        resultStore(context).setWorkflowActionResult({
                             workflowId: workflow.id,
                             actionId,
                             result,
@@ -1118,14 +1132,23 @@ export async function executeWorkflowAction(
                         returnResult,
                         scopeId: tryScopeId,
                     });
-                    cleanupScopedWorkflowVariables(workflow.id, tryScopeId, internal, context);
+                    cleanupScopedWorkflowVariables(workflow.id, tryScopeId, internal, context, executionContext);
                     if (tryStop) branchStop = true;
                     if (tryError) {
-                        result.caughtError = { name: tryError.name, message: tryError.message, cause: tryError.cause };
+                        result.caughtError = {
+                            name: tryError.name,
+                            message: tryError.message,
+                            cause: tryError.cause,
+                            // What a call to a server answered when it failed: its HTTP status and its body. Without
+                            // them the catch only had the text of the status ("Conflict"), never the message the
+                            // back-end sent with it.
+                            ...(tryError.status !== undefined ? { status: tryError.status } : {}),
+                            ...(tryError.data !== undefined ? { data: tryError.data } : {}),
+                        };
                         throw tryError;
                     }
                 } catch (error) {
-                    cleanupScopedWorkflowVariables(workflow.id, tryScopeId, internal, context);
+                    cleanupScopedWorkflowVariables(workflow.id, tryScopeId, internal, context, executionContext);
                     persistTryCatchResult();
                     if (branches.catch) {
                         const { error: catchError, stop: catchStop } = await executeWorkflowActions(
@@ -1142,7 +1165,7 @@ export async function executeWorkflowAction(
                                 scopeId: catchScopeId,
                             }
                         );
-                        cleanupScopedWorkflowVariables(workflow.id, catchScopeId, internal, context);
+                        cleanupScopedWorkflowVariables(workflow.id, catchScopeId, internal, context, executionContext);
                         if (catchStop) branchStop = true;
                         if (catchError) throw catchError;
                     }
@@ -1159,7 +1182,13 @@ export async function executeWorkflowAction(
                             returnResult,
                             scopeId: finallyScopeId,
                         });
-                        cleanupScopedWorkflowVariables(workflow.id, finallyScopeId, internal, context);
+                        cleanupScopedWorkflowVariables(
+                            workflow.id,
+                            finallyScopeId,
+                            internal,
+                            context,
+                            executionContext
+                        );
                         if (finallyStop) branchStop = true;
                     }
                 }
@@ -1253,7 +1282,7 @@ export async function executeWorkflowAction(
                             items,
                         });
                     } else {
-                        wwLib.store.data.setWorkflowActionLoop({
+                        resultStore(context).setWorkflowActionLoop({
                             workflowId: workflow.id,
                             actionId,
                             loop: {
@@ -1276,7 +1305,7 @@ export async function executeWorkflowAction(
                         internal,
                         scopeId: loopScopeId,
                     });
-                    cleanupScopedWorkflowVariables(workflow.id, loopScopeId, internal, context);
+                     cleanupScopedWorkflowVariables(workflow.id, loopScopeId, internal, context, executionContext);
                     if (loopError) {
                         throw loopError;
                     }
@@ -1305,7 +1334,7 @@ export async function executeWorkflowAction(
                         internal,
                         scopeId: whileScopeId,
                     });
-                    cleanupScopedWorkflowVariables(workflow.id, whileScopeId, internal, context);
+                     cleanupScopedWorkflowVariables(workflow.id, whileScopeId, internal, context, executionContext);
                     result = loopResult;
                     if (loopError) {
                         throw loopError;
@@ -1319,7 +1348,7 @@ export async function executeWorkflowAction(
                         ...context,
                         workflow: internal
                             ? context?.component?.workflowsResults?.[workflow.id]
-                            : wwLib.store.data.workflowResultsById[workflow.id],
+                            : resultStore(context).workflowResultsById[workflow.id],
                     };
                     value = resolveConfig('value', action.value, localContext, { event });
                 }
@@ -1355,20 +1384,21 @@ export async function executeWorkflowAction(
                 if (!approvalId || !token) throw new Error('This page was not opened from an approval link.');
                 // With the app's session: a signed-in user is kept as the approver.
                 const url = `/ww/agent-approvals/${encodeURIComponent(approvalId)}`;
+                const request =
+                    action.type === 'get-agent-approval'
+                        ? { query: { token } }
+                        : {
+                              method: 'POST',
+                              body: {
+                                  token,
+                                  approved: !!args.approved,
+                                  changes: !!args.changes,
+                                  name: args.name || undefined,
+                                  note: args.note || undefined,
+                              },
+                          };
                 try {
-                    result =
-                        action.type === 'get-agent-approval'
-                            ? await wwServerClient(url, { query: { token } })
-                            : await wwServerClient(url, {
-                                  method: 'POST',
-                                  body: {
-                                      token,
-                                      approved: !!args.approved,
-                                      changes: !!args.changes,
-                                      name: args.name || undefined,
-                                      note: args.note || undefined,
-                                  },
-                              });
+                     result = await wwServerClient(url, request);
                 } catch (error) {
                     throw new Error(error?.error?.error?.message || 'The approval could not be reached.', {
                         cause: error,
@@ -1666,18 +1696,17 @@ export async function executeWorkflowAction(
                         }
                     }
                 } else {
-                    const actions = wwLib.store.data.pluginActions;
-                    const currentAction = actions[action.type];
-                    if (!currentAction) break;
+                    let currentAction = wwLib.store.data.pluginActions[action.type];
+                     if (!currentAction) break;
                     const plugin =
                         currentAction.pluginId && wwLib.store.websiteData.pluginsById[currentAction.pluginId];
                     if (!plugin) break;
                     const args = resolveConfig('args', action.args || [], context, { event });
                     try {
-                        const promise = wwLib.wwPlugins[plugin.namespace][currentAction.code](args, wwUtils);
+                         const promise = wwLib.wwPlugins[plugin.namespace][currentAction.code](args, wwUtils);
                         result = currentAction.isAsync ? await promise : promise;
                     } catch (error) {
-                        wwLib.wwLog.error(error);
+                         wwLib.wwLog.error(error);
                         throw error;
                     }
                 }
@@ -1693,7 +1722,7 @@ export async function executeWorkflowAction(
             typeof result === 'object' &&
             Symbol.asyncIterator in result
         ) {
-            const chunks = [];
+             const chunks = [];
 
             if (internal) {
                 set(context.component, `workflowsResults.${workflow.id}.${actionId}.stream`, {
@@ -1701,7 +1730,7 @@ export async function executeWorkflowAction(
                     chunk: null,
                 });
             } else {
-                wwLib.store.data.setWorkflowActionStream({
+                resultStore(context).setWorkflowActionStream({
                     workflowId: workflow.id,
                     actionId,
                     stream: {
@@ -1712,13 +1741,13 @@ export async function executeWorkflowAction(
             }
 
             for await (const parsedChunk of parseSSEStreamAsync(result)) {
-                chunks.push(parsedChunk);
+                 chunks.push(parsedChunk);
 
                 if (internal) {
                     set(context.component, `workflowsResults.${workflow.id}.${actionId}.stream.chunks`, chunks);
                     set(context.component, `workflowsResults.${workflow.id}.${actionId}.stream.chunk`, parsedChunk);
                 } else {
-                    wwLib.store.data.setWorkflowActionStream({
+                    resultStore(context).setWorkflowActionStream({
                         workflowId: workflow.id,
                         actionId,
                         stream: {
@@ -1738,17 +1767,17 @@ export async function executeWorkflowAction(
                         internal,
                         returnResult,
                     });
-                }
+                 }
             }
             result = chunks;
         }
 
-        if (!fromFunction) {
+         if (!fromFunction) {
             if (internal) {
                 set(context.component, `workflowsResults.${workflow.id}.${actionId}.result`, result);
                 set(context.component, `workflowsResults.${workflow.id}.${actionId}.error`, null);
              } else {
-                wwLib.store.data.setWorkflowActionResult({
+                resultStore(context).setWorkflowActionResult({
                     workflowId: workflow.id,
                     actionId,
                     result,
@@ -1758,14 +1787,14 @@ export async function executeWorkflowAction(
 
          }
     } catch (err) {
-        const error = convertErrorToObject(err);
+         const error = convertErrorToObject(err);
 
         if (!fromFunction) {
             if (internal) {
                 set(context.component, `workflowsResults.${workflow.id}.${actionId}.error`, error);
                 set(context.component, `workflowsResults.${workflow.id}.${actionId}.result`, result);
              } else {
-                wwLib.store.data.setWorkflowActionResult({
+                resultStore(context).setWorkflowActionResult({
                     workflowId: workflow.id,
                     actionId,
                     error,
@@ -1775,7 +1804,8 @@ export async function executeWorkflowAction(
 
          }
         throw err;
-    }
+    } finally {
+     }
 
     return { result, stop, breakLoop };
 }

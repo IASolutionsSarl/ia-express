@@ -19,11 +19,20 @@ function getTableViewExecutionContext(id, env = null) {
     };
 }
 
-function getTableViewRequestOptions(parameters, options = {}) {
-    const requestOptions = {
-        method: 'GET',
-        query: serializeTableViewQueryParameters(parameters),
-    };
+function getTableViewRequestOptions(parameters, options = {}, tableView) {
+    const usesSimilarity = !tableView?.tableId && (tableView?.config?.similarity || tableView?.usesSimilarity);
+    const requestOptions = usesSimilarity
+        ? {
+              method: 'POST',
+              query: {},
+              body: {
+                  // Missing query overrides use saved defaults on the GET path.
+                  parameters: Object.fromEntries(
+                      Object.entries(parameters).filter(([, value]) => value !== null && value !== undefined)
+                  ),
+              },
+          }
+        : { method: 'GET', query: serializeTableViewQueryParameters(parameters) };
 
     requestOptions.query.cursor = options.cursor;
     requestOptions.query.fetchGroupedRows = options.fetchGroupedRows;
@@ -72,7 +81,7 @@ function buildTableViewParameterValues(definitions = [], currentValues = {}) {
 }
 
 export async function loadTableView(id, parameters = {}, options = { isTest: false }) {
-    let response = null;
+    let response;
     const requestKey = options.requestKey ? `${id}:${options.requestKey}` : id;
     latestRequestId[requestKey] = wwLib.wwUtils.getUid();
     const currentRequestId = latestRequestId[requestKey];
@@ -81,7 +90,7 @@ export async function loadTableView(id, parameters = {}, options = { isTest: fal
             id,
             options.env
         );
-         if (tableView && integrationTable?.type === 'front') {
+           if (tableView && integrationTable?.type === 'front') {
             let viewInstance = instance;
              const frontParameters = buildTableViewParameterValues(tableView.parameters || [], parameters);
             response = await integrationsCore[integrationTable.integration].loadView({
@@ -92,7 +101,10 @@ export async function loadTableView(id, parameters = {}, options = { isTest: fal
                 instance: viewInstance,
             });
         } else {
-            response = await wwServerClient(`/ww/table-views/${id}`, getTableViewRequestOptions(parameters, options));
+            response = await wwServerClient(
+                `/ww/table-views/${id}`,
+                getTableViewRequestOptions(parameters, options, tableView)
+            );
         }
         if (currentRequestId !== latestRequestId[requestKey]) return null;
         return response;

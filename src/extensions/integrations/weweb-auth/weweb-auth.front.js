@@ -5,22 +5,72 @@ import { getServerUrl } from '@/_common/helpers/code/backendWorkflows.js';
 import { goToAppAccessSignedOut } from '@/_common/helpers/code/appAccessRedirects';
 /* wwFront:end */
  
-function getPageUrl(pageConfig = {}) {
-    if (pageConfig.type === 'internal') {
-        const pageId = pageConfig.pageId;
-        return wwLib.manager
-            ? `${window.location.origin}/${pageId}`
-            : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
-    } else {
-        return pageConfig.url;
-    }
+// Links the server sends (emails, provider returns) open the app page. In the editor, that is the editor's page
+// address, also from the isolated canvas, as before isolation.
+function getAppPageUrl(pageId = '') {
+     return wwLib.manager
+        ? `${window.location.origin}/${pageId}`
+        : `${window.location.origin}${pageId ? wwLib.wwPageHelper.getPagePath(pageId) : ''}`;
 }
+
+function getPageUrl(pageConfig = {}) {
+    if (pageConfig.type === 'internal') return getAppPageUrl(pageConfig.pageId);
+    return pageConfig.url;
+}
+
+// In the editor, the page's address is the editor's.
+function getPageSearch() {
+     // eslint-disable-next-line no-unreachable
+    return window.location.search;
+}
+
+// Framed by another site, the consent page could get a signed-in user to allow that site's assistant (clickjacking).
+// The editor shows pages in its own frame.
+function refuseFramedConsent() {
+    /* wwFront:start */
+    if (window.top !== window.self) throw new Error('The assistant sign-in cannot run inside a frame');
+    /* wwFront:end */
+}
+
+/** The sign-in request of an assistant (MCP Server) the page was opened with: the signed parameters of the app's OAuth server. */
+function getOAuthQuery() {
+    const params = new URLSearchParams(getPageSearch());
+    const signed = params.getAll('ba_param');
+    if (!params.has('sig') || !signed.length) return undefined;
+    const query = new URLSearchParams();
+    for (const [key, value] of params.entries()) {
+        if (key === 'sig' || key === 'ba_param' || signed.includes(key)) query.append(key, value);
+    }
+    return query.toString();
+}
+
+// Signing in or consenting on a page opened by an assistant carries its request on: the server answers with where to
+// go next. In the editor, that is the editor's whole tab, not the canvas.
+const mcpOAuthClient = () => ({
+    id: 'mcp-oauth',
+    fetchPlugins: [
+        {
+            id: 'mcp-oauth',
+            name: 'mcp-oauth',
+            hooks: {
+                async onRequest(context) {
+                    const oauthQuery = getOAuthQuery();
+                    if (!oauthQuery || context.method === 'GET' || context.method === 'DELETE') return context;
+                    const body =
+                        typeof context.body === 'string' ? JSON.parse(context.body || '{}') : context.body || {};
+                    if (!body.oauth_query) context.body = JSON.stringify({ ...body, oauth_query: oauthQuery });
+                    return context;
+                },
+             },
+        },
+    ],
+});
 
 export default {
     init: async () => {
         return createAuthClient({
             baseURL: getServerUrl(),
-            plugins: [magicLinkClient(), emailOTPClient()],
+            plugins: [magicLinkClient(), emailOTPClient(), mcpOAuthClient()],
             basePath: '/api/auth',
             fetchOptions: {
                 credentials: 'include',
@@ -57,6 +107,32 @@ export default {
         },
     },
     actions: {
+        'mcp-get-consent-request': async () => {
+            refuseFramedConsent();
+            const oauthQuery = getOAuthQuery();
+            if (!oauthQuery) throw new Error('This page was not opened by an assistant signing in');
+            const response = await fetch(
+                `${getServerUrl()}api/ww/mcp/consent-request?oauth_query=${encodeURIComponent(oauthQuery)}`,
+                {
+                    credentials: 'include',
+                 }
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.error) throw new Error(data.error?.message || 'Failed to read the request');
+            return data;
+        },
+        'mcp-consent': async ({ args }, { instance }) => {
+            refuseFramedConsent();
+            if (!instance) throw new Error('WeWeb Auth instance is required');
+            const oauthQuery = getOAuthQuery();
+            if (!oauthQuery) throw new Error('This page was not opened by an assistant signing in');
+            const { data, error } = await instance.$fetch('/oauth2/consent', {
+                method: 'POST',
+                body: { accept: args.accept !== false, oauth_query: oauthQuery },
+            });
+            if (error) throw error;
+            return data;
+        },
         'signin-email': async ({ args }, { instance }) => {
             if (!instance) throw new Error('WeWeb Auth instance is required');
             const { email, password, rememberMe } = args;
@@ -99,26 +175,16 @@ export default {
             let errorCallbackURL = null;
             let newUserCallbackURL = null;
 
-            if (successPageId) {
-                const pageId = typeof successPageId === 'object' ? successPageId.pageId : successPageId;
-                callbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
-            }
+            if (successPageId)
+                callbackURL = getAppPageUrl(typeof successPageId === 'object' ? successPageId.pageId : successPageId);
 
-            if (errorPageId) {
-                const pageId = typeof errorPageId === 'object' ? errorPageId.pageId : errorPageId;
-                errorCallbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
-            }
+            if (errorPageId)
+                errorCallbackURL = getAppPageUrl(typeof errorPageId === 'object' ? errorPageId.pageId : errorPageId);
 
-            if (newUserPageId) {
-                const pageId = typeof newUserPageId === 'object' ? newUserPageId.pageId : newUserPageId;
-                newUserCallbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
-            }
+            if (newUserPageId)
+                newUserCallbackURL = getAppPageUrl(
+                    typeof newUserPageId === 'object' ? newUserPageId.pageId : newUserPageId
+                );
 
             const { data, error } = await instance.signIn.social({
                 provider,
@@ -166,12 +232,9 @@ export default {
             if (!instance) throw new Error('WeWeb Auth instance is required');
             const { email, redirectURL } = args;
 
-            let redirectUrl = window.location.origin;
+            let redirectUrl = getAppPageUrl().replace(/\/$/, '');
             if (redirectURL?.type === 'internal') {
-                const pageId = redirectURL.pageId;
-                redirectUrl = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+                redirectUrl = getAppPageUrl(redirectURL.pageId);
             } else if (redirectURL?.url) {
                 redirectUrl = redirectURL.url;
             }
@@ -189,12 +252,9 @@ export default {
             if (!instance) throw new Error('WeWeb Auth instance is required');
             const { email, redirectURL } = args;
 
-            let redirectUrl = window.location.origin;
+            let redirectUrl = getAppPageUrl().replace(/\/$/, '');
             if (redirectURL?.type === 'internal') {
-                const pageId = redirectURL.pageId;
-                redirectUrl = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+                redirectUrl = getAppPageUrl(redirectURL.pageId);
             } else if (redirectURL?.url) {
                 redirectUrl = redirectURL.url;
             }
@@ -241,28 +301,19 @@ export default {
             let errorCallbackURL = null;
 
             if (redirectURL && redirectURL.type === 'internal') {
-                const pageId = redirectURL.pageId;
-                callbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+                callbackURL = getAppPageUrl(redirectURL.pageId);
             } else if (redirectURL && redirectURL.type === 'external') {
                 callbackURL = redirectURL.url;
             }
 
             if (newUserRedirectURL && newUserRedirectURL.type === 'internal') {
-                const pageId = newUserRedirectURL.pageId;
-                newUserCallbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+                newUserCallbackURL = getAppPageUrl(newUserRedirectURL.pageId);
             } else if (newUserRedirectURL && newUserRedirectURL.type === 'external') {
                 newUserCallbackURL = newUserRedirectURL.url;
             }
 
             if (errorRedirectURL && errorRedirectURL.type === 'internal') {
-                const pageId = errorRedirectURL.pageId;
-                errorCallbackURL = wwLib.manager
-                    ? `${window.location.origin}/${pageId}`
-                    : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+                errorCallbackURL = getAppPageUrl(errorRedirectURL.pageId);
             } else if (errorRedirectURL && errorRedirectURL.type === 'external') {
                 errorCallbackURL = errorRedirectURL.url;
             }

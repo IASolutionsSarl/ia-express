@@ -1,4 +1,4 @@
-import {
+ import {
     getStyleBreakpointRangeMediaQuery,
     STYLE_BREAKPOINTS,
     type StyleBreakpointDefinition,
@@ -19,6 +19,7 @@ import {
     splitLegacyCssPriority,
 } from './serialization';
 import { createStyleEffectScope } from './scope';
+import { resolveCssValueAssetUrls } from './valueNormalization';
 import { getStateRuleSelectors, getUniqueStates } from './states';
 import {
     createStyleTargetDescriptors,
@@ -63,6 +64,7 @@ import type {
 } from './types';
 import {
     STATIC_STYLE_RUNTIME,
+    STYLE_DEFAULT_LAYER,
     STYLE_LAYOUT_OVERRIDE_LAYER,
     STYLE_LIBRARY_LAYER_ORDER,
     STYLE_RULE_GROUP_LAYERS,
@@ -149,18 +151,22 @@ class StyleCompilerImpl implements StyleCompiler {
             activeTargetKeys.add(target.key);
             if (targetStops.has(target.key)) continue;
 
-            const layoutOverrideContainer = createTargetLayoutOverrideContainer(
-                layerContainers.layoutOverride,
-                target.key,
-                runtime !== STATIC_STYLE_RUNTIME && target.group === 'library'
-            );
-            const stopTargetScope = createStyleEffectScope(runtime, onDispose => {
-                this.compileTarget(input, onDispose, target, layerContainers, layoutOverrideContainer);
-            });
-            targetStops.set(target.key, () => {
-                stopTargetScope();
-                layoutOverrideContainer.dispose();
-            });
+            const start = () => {
+                const layoutOverrideContainer = createTargetLayoutOverrideContainer(
+                    layerContainers.layoutOverride,
+                    target.key,
+                    runtime !== STATIC_STYLE_RUNTIME && target.group === 'library'
+                );
+                const stopTargetScope = createStyleEffectScope(runtime, onDispose => {
+                    this.compileTarget(input, onDispose, target, layerContainers, layoutOverrideContainer);
+                });
+                return () => {
+                    stopTargetScope();
+                    layoutOverrideContainer.dispose();
+                };
+            };
+
+             targetStops.set(target.key, start());
         }
 
         for (const targetKey of [...targetStops.keys()]) {
@@ -345,7 +351,9 @@ class StyleCompilerImpl implements StyleCompiler {
         );
         const atomicDeclarationsByProperty = new Map<string, AtomicCompiledDeclaration>();
 
-        for (const resolveDeclarations of getDeclarationResolvers(surface)) {
+        const resolvers =
+             getDeclarationResolvers(surface);
+        for (const resolveDeclarations of resolvers) {
             const { result: declarations, references } = collectStringifiedDynamicCssVariableReferences(() =>
                 resolveDeclarations(scope)
             );
@@ -353,20 +361,12 @@ class StyleCompilerImpl implements StyleCompiler {
                 if (!declaration) continue;
 
                 const rules = declaration.rule?.layer === 'layout-override' ? layoutOverrideRules : normalRules;
-                this.applyDeclaration(
-                    input,
-                    rules.getRule,
-                    declaration,
-                    surface,
-                    selector,
-                    references,
-                    {
-                        state,
-                        breakpoint: breakpoint.name,
-                        container: layerContainers.atomic,
-                        declarations: atomicDeclarationsByProperty,
-                    }
-                );
+                this.applyDeclaration(input, rules.getRule, declaration, surface, selector, references, {
+                    state,
+                    breakpoint: breakpoint.name,
+                    container: layerContainers.atomic,
+                    declarations: atomicDeclarationsByProperty,
+                });
             }
         }
 
@@ -383,11 +383,9 @@ class StyleCompilerImpl implements StyleCompiler {
                 ruleAdapters.push(atomicAssignment);
             } else {
                 for (const declaration of atomicDeclarationsByProperty.values()) {
-                    normalRules.getRule().style.setProperty(
-                        declaration.property,
-                        declaration.value,
-                        declaration.priority
-                    );
+                    normalRules
+                        .getRule()
+                        .style.setProperty(declaration.property, declaration.value, declaration.priority);
                 }
             }
         }
@@ -545,7 +543,11 @@ class StyleCompilerImpl implements StyleCompiler {
             return;
         }
 
-        const { value, priority } = splitLegacyCssPriority(cssProperty, cssValue);
+        const split = splitLegacyCssPriority(cssProperty, cssValue);
+        const value = split.value;
+        const priority: StyleDeclarationPriority = declaration.important ? 'important' : split.priority;
+        // Dynamic references are matched below against the unresolved text they were stringified into.
+        const emittedValue = resolveCssValueAssetUrls(value, input.assetBaseUrl, input.copiedAssetBaseUrl);
         if (
             atomicContext &&
             shouldEmitAtomicDefault({
@@ -559,11 +561,11 @@ class StyleCompilerImpl implements StyleCompiler {
                 container: atomicContext.container,
             })
         ) {
-            atomicContext.declarations.set(cssProperty, { property: cssProperty, value, priority });
+            atomicContext.declarations.set(cssProperty, { property: cssProperty, value: emittedValue, priority });
             return;
         }
 
-        const accepted = getRule(ruleTarget).style.setProperty(cssProperty, value, priority);
+        const accepted = getRule(ruleTarget).style.setProperty(cssProperty, emittedValue, priority);
         if (accepted === false) {
             addSerializationDiagnostic(
                 input,
@@ -707,9 +709,7 @@ function getEffectiveSourceStates(input: StyleCompilerInput, source: StyleSource
 
     const states = [...sourceStates];
     const visitedSourceUids = new Set([source.uid()]);
-    let currentSource = isRenderlessLibraryInstanceSource(source)
-        ? source.effectiveFallbackSource?.() || null
-        : null;
+    let currentSource = isRenderlessLibraryInstanceSource(source) ? source.effectiveFallbackSource?.() || null : null;
 
     while (currentSource && !visitedSourceUids.has(currentSource.uid())) {
         visitedSourceUids.add(currentSource.uid());
@@ -791,9 +791,9 @@ function cachePropertyTreeReads(tree: StylePropertyTreeReader): StylePropertyTre
             if (cached) return cached;
             const state = tree.state(name);
             const breakpoints = new Map<StyleBreakpointName, StyleBreakpointPropertyReader>();
-            const reader: StyleStateReader = {
+             const reader: StyleStateReader = {
                 ...state,
-                breakpoint(name) {
+                 breakpoint(name) {
                     const cached = breakpoints.get(name);
                     if (cached) return cached;
                     const slot = state.breakpoint(name);
@@ -820,6 +820,10 @@ function cachePropertyTreeReads(tree: StylePropertyTreeReader): StylePropertyTre
  */
 function createGeneratedLayerContainers(stylesheet: StyleCompilerInput['stylesheet']) {
     const declarationLayerContainers = new Map<StyleSurfaceLayerContainerKey, StyleDeclarationLayerContainers>();
+    // Atomic component defaults live below the user CSS rules (`STYLE_DEFAULT_LAYER`), one sublayer per group.
+    const defaultLayer = stylesheet.atomicClass
+        ? stylesheet.insertRule({ kind: 'layer', key: 'default', name: STYLE_DEFAULT_LAYER })
+        : undefined;
     for (const group of STYLE_RULE_GROUPS) {
         const groupLayer = stylesheet.insertRule({
             kind: 'layer',
@@ -827,10 +831,8 @@ function createGeneratedLayerContainers(stylesheet: StyleCompilerInput['styleshe
             name: STYLE_RULE_GROUP_LAYERS[group],
         });
         if (group !== 'library') {
-            declarationLayerContainers.set(
-                group,
-                createDeclarationLayerContainers(groupLayer, group, !!stylesheet.atomicClass)
-            );
+            const atomic = defaultLayer?.insertRule({ kind: 'layer', key: `default:${group}`, name: group });
+            declarationLayerContainers.set(group, createDeclarationLayerContainers(groupLayer, group, atomic));
             continue;
         }
 
@@ -863,7 +865,7 @@ function createGeneratedLayerContainers(stylesheet: StyleCompilerInput['styleshe
 function createDeclarationLayerContainers(
     parent: StyleRuleContainerAdapter,
     keyPrefix: string,
-    supportsAtomicClasses = false
+    atomic?: StyleRuleContainerAdapter
 ): StyleDeclarationLayerContainers {
     parent.insertRule({
         kind: 'layer-statement',
@@ -876,28 +878,9 @@ function createDeclarationLayerContainers(
         key: `${keyPrefix}:normal`,
         name: 'normal',
     });
-    let orderedNormal = normal;
-    let atomic: StyleRuleContainerAdapter | undefined;
-    if (supportsAtomicClasses) {
-        normal.insertRule({
-            kind: 'layer-statement',
-            key: `${keyPrefix}:normal:atomic-layer-order`,
-            names: ['atomic', 'ordered'],
-        });
-        atomic = normal.insertRule({
-            kind: 'layer',
-            key: `${keyPrefix}:normal:atomic`,
-            name: 'atomic',
-        });
-        orderedNormal = normal.insertRule({
-            kind: 'layer',
-            key: `${keyPrefix}:normal:ordered`,
-            name: 'ordered',
-        });
-    }
 
     return {
-        normal: orderedNormal,
+        normal,
         custom: parent.insertRule({
             kind: 'layer',
             key: `${keyPrefix}:custom`,
@@ -1015,12 +998,13 @@ function createNoopRuleContainerAdapter(): StyleRuleContainerAdapter {
     return containerAdapter;
 }
 
+ 
 /**
  * Wraps `dynamicVariable()` so variable registrations are owned by the target chunk that emitted
  * them. When that chunk reruns or disappears, the editor runtime can clear stale CSS-var writers.
  */
 function createTargetScopedInput(input: StyleCompilerInput, onDispose: StyleScopeDispose): StyleCompilerInput {
-    const registerDynamicVariable = input.stylesheet.dynamicVariable;
+     const registerDynamicVariable = input.stylesheet.dynamicVariable;
     const registerProperty = input.mode === 'runtime' ? undefined : input.stylesheet.registerProperty;
     if (!registerDynamicVariable && !registerProperty) return input;
 

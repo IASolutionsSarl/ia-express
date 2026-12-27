@@ -147,7 +147,7 @@ export function getStateRuleSelectors({
         const nativePseudoClass = getNativeStyleStatePseudoClass(state.id);
         if (!nativePseudoClass) {
             // Persisted states can also be activated by a formula at runtime.
-            selectors.push(appendStateAttribute(surface.selector, state.id));
+            selectors.push(mapOwnedStateSelector(surface, selector => appendStateAttribute(selector, state.id)));
         }
 
         if (state.selectors?.length) {
@@ -172,7 +172,7 @@ export function getStateRuleSelectors({
     }
 
     if (selectors.length && !parentState && includeForcedStateSelectors) {
-        selectors.push(appendForcedStateAttribute(surface.selector, state.id));
+        selectors.push(mapOwnedStateSelector(surface, selector => appendForcedStateAttribute(selector, state.id)));
     }
 
     if (selectors.length) return { selector: joinSelectors(selectors), diagnostics: [] };
@@ -263,8 +263,21 @@ function prependParentStateAttribute(
 }
 
 /**
- * Appends the runtime state attribute selector for custom runtime states.
+ * Matches runtime and forced layout states on their owning component root.
  */
+function mapOwnedStateSelector(surface: StyleSurface, transform: (selector: string) => string) {
+    if (surface.kind !== 'element-layout' || !surface.runtimeScopeSelector) return transform(surface.selector);
+
+    // State attributes live on the component root, including when wwLayout is an internal node.
+    const ownerSelector = surface.runtimeScopeSelector;
+    return mapSelectorList(surface.selector, selector =>
+        selector.includes('[data-ww-ls~=') && selector.includes(ownerSelector)
+            ? selector.replaceAll(ownerSelector, transform(ownerSelector))
+            : transform(selector)
+    );
+}
+
+/** Appends the runtime state attribute selector for custom runtime states. */
 function appendStateAttribute(selector: string, state: string) {
     const attributeSelector = createStateAttributeSelector('data-ww-states', state);
     return mapSelectorList(selector, selectorPart => `${selectorPart}:where(${attributeSelector})`);

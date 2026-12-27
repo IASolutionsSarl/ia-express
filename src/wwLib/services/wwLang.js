@@ -3,7 +3,7 @@ export default {
     init(router) {
         if (!wwLib.wwWebsiteData.getInfo()) return;
         this.defaultLang = wwLib.wwWebsiteData.getInfo().langs.find(lang => lang.default)?.lang || 'en';
-
+ 
         const base = wwLib.useBaseTag() ? wwLib.getBaseTag() : '/';
 
         wwLib.store.front.setLang(router.resolve(window.location.pathname.replace(base, '/'))?.meta?.lang?.lang);

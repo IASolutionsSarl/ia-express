@@ -1,4 +1,4 @@
-import { effectScope, onBeforeUnmount, watch, watchEffect } from 'vue';
+ import { effectScope, onBeforeUnmount, watch, watchEffect } from 'vue';
 
 import {
     createStyleCompiler,
@@ -110,7 +110,7 @@ function mountStyleCompiler(mode: Extract<StyleCompilerMode, 'editor' | 'runtime
         reader: sources.reader,
         stylesheet: createDomStyleSheetAdapter(),
         runtime: vueStyleCompilerRuntime,
-        mode,
+         mode,
         assetBaseUrl: import.meta.env.VITE_APP_CDN_URL,
     });
 

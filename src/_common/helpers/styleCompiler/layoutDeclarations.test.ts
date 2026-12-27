@@ -625,7 +625,7 @@ describe('styleCompiler layout compatibility', () => {
         });
         const openLayoutRule =
             run.result.match(
-                /\.ww-e-sZWxlbWVudEE\.ww-layout:where\(\[data-ww-states~="open"\]\),\n\s*\.ww-e-sZWxlbWVudEE \[data-ww-ls~="sZWxlbWVudEE"\]:where\(\[data-ww-states~="open"\]\)[^{]*\{[^}]*\}/
+                /\.ww-e-sZWxlbWVudEE\.ww-layout:where\(\[data-ww-states~="open"\]\),\n\s*\.ww-e-sZWxlbWVudEE:where\(\[data-ww-states~="open"\]\) \[data-ww-ls~="sZWxlbWVudEE"\][^{]*\{[^}]*\}/
             )?.[0] || '';
 
         expect(openLayoutRule).toContain('display: flex;');

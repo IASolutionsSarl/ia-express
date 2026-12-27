@@ -1,6 +1,8 @@
 import { filterData, sortData, getValue } from '@/_common/helpers/code/customCode.js';
+import { getBindingValues } from '@/_common/helpers/code/collectionBindings';
 import { executeWorkflows } from '@/_common/helpers/data/workflows.js';
 
+ 
 export default {
     /** @PUBLIC_API Live collections indexed by ID; pagination totals and data references are retained. */
     get collectionsById() {
@@ -38,27 +40,39 @@ export default {
         const collectionPluginConfig = wwLib.wwCollection.getCollectionPluginConfig(collectionId);
         return collectionPluginConfig?.editor?.collection?.queryConfig || null;
     },
-    async _fetchCollection(id, { limit, offset } = {}) {
-        const websiteId = wwLib.store.websiteData.designInfo.id;
+    async _fetchCollection(
+        id,
+        {
+            limit,
+            offset,
+         } = {}
+    ) {
         const collection = wwLib.store.data.collections[id];
         const plugin = wwLib.store.websiteData.pluginsById[collection.pluginId];
 
-        limit = limit || parseInt(getValue(collection.limit));
+        let fetchConfig = collection.config;
+        const resolveLimit = () => limit || parseInt(getValue(collection.limit));
 
+        /* wwFront:start */
+        limit = resolveLimit();
+        // Capture the provider variables before running the site's plugin hook.
+        // A project expression may change its next result when evaluated.
         const variables = {
             ...getBindingValues(collection.config),
             ...getBindingValues(collection.filter),
             ...getBindingValues(collection.sort),
         };
-
-        if (collection.mode === 'dynamic') {
-            const config = getValue(collection.config);
+        /* wwFront:end */
+         if (collection.mode === 'dynamic') {
+             let provider = wwLib.wwPlugins[plugin.namespace];
+             const config = getValue(fetchConfig);
+            const browserRest = plugin.namespace === 'restApi' && !config?.isThroughServer;
             const filter = getValue(collection.filter);
             const sort = getValue(collection.sort);
 
             const { data, error, total } =
-                (wwLib.wwPlugins[plugin.namespace]._fetchCollection &&
-                    (await wwLib.wwPlugins[plugin.namespace]._fetchCollection({
+                (provider._fetchCollection &&
+                    (await provider._fetchCollection({
                         ...collection,
                         config,
                         offset,
@@ -68,6 +82,11 @@ export default {
                     }))) ||
                 {};
 
+            // Only a direct REST read owns a falsy response. Falling back would repeat the request,
+            // including POSTs. Proxied REST and other providers use null to request a server read.
+            if (browserRest && !error && data !== undefined && !Array.isArray(data)) {
+                return { data, error, type: 'single', browserRest: true };
+            }
             if (data || error) {
                  return Array.isArray(data)
                     ? {
@@ -80,16 +99,15 @@ export default {
                     : { data, error, type: 'single' };
             }
         }
-         /* wwFront:start */
-        // eslint-disable-next-line no-unreachable
+        /* wwFront:start */
         const { data: dataFromPreview } = await axios.post(
             `//${window.location.hostname}/ww/cms_data_sets/${id}/fetch?limit=${limit}&offset=${offset}`,
             { variables }
         );
         return dataFromPreview;
         /* wwFront:end */
-    },
-    async fetchCollection(id, { limit, offset, parameters = {} } = {}, workflowContext) {
+     },
+     async fetchCollection(id, { limit, offset, parameters = {} } = {}, workflowContext) {
  
         const currentNavigationId = wwLib.globalVariables._navigationId;
         try {
@@ -100,10 +118,13 @@ export default {
                 isFetching: true,
             });
             await wwLib.wwPluginHelper.waitPluginsLoaded();
-
+ 
             offset = offset || 0;
-            const newCollectionInfo = await this._fetchCollection(id, { limit, offset });
-            if (currentNavigationId !== wwLib.globalVariables._navigationId) {
+            const newCollectionInfo = await this._fetchCollection(id, {
+                limit,
+                offset,
+             });
+             if (currentNavigationId !== wwLib.globalVariables._navigationId) {
                 return;
             }
 
@@ -133,9 +154,10 @@ export default {
                 newCollectionInfo.data = newData;
             }
 
+            const { browserRest, ...result } = newCollectionInfo;
             const collection = {
                 ...currentCollectionInfo,
-                ...newCollectionInfo,
+                ...result,
                 error: newCollectionInfo.error || null,
             };
 
@@ -147,13 +169,13 @@ export default {
                  executeWorkflows('on-collection-fetch-error', {
                     event: {
                         error: collection.error.message ? collection.error.message : collection.error,
-                        collection: collection.config.data,
+                        collection: collection.config?.data,
                         collectionId: collection.id,
                         collectionName: collection.name,
                     },
                 });
             }
-            wwLib.store.data.setCollection(collection);
+            wwLib.store.data.setCollection(collection, { preserveSingleValue: browserRest });
              if (currentNavigationId === wwLib.globalVariables._navigationId) {
                 wwLib.store.data.setCollectionFetching({ id, isFetching: false });
             }
@@ -161,7 +183,8 @@ export default {
              if (currentNavigationId === wwLib.globalVariables._navigationId) {
                 wwLib.store.data.setCollectionFetching({ id, isFetching: false });
             }
-        }
+        } finally {
+         }
     },
     updateCollection(
         collectionId,
@@ -219,7 +242,8 @@ export default {
         if (collection.mode !== 'dynamic' || queryConfig.hasNativePagination) {
             await this.fetchCollection(collectionId, { offset });
         } else {
-            await wwLib.store.data.setCollection({ ...collection, offset });
+            // Re-writing the same data: a kept single value (false, 0, '') must stay as it is.
+            await wwLib.store.data.setCollection({ ...collection, offset }, { preserveSingleValue: true });
         }
     },
     getPaginationOptions(collectionId) {
@@ -241,22 +265,5 @@ export default {
         return wwLib.wwUtils.getDataFromCollection(...args);
     },
 };
-
-function getBindingValues(rawValue, valuesUsed = {}) {
-    if (!rawValue) return rawValue;
-    if (rawValue.__wwtype) {
-        valuesUsed[JSON.stringify(rawValue, Object.keys(rawValue).sort())] = getValue(rawValue);
-    } else if (Array.isArray(rawValue)) {
-        rawValue.forEach(raw => {
-            valuesUsed = { ...valuesUsed, ...getBindingValues(raw) };
-        });
-    } else if (typeof rawValue === 'object') {
-        Object.keys(rawValue).forEach(key => {
-            valuesUsed = { ...valuesUsed, ...getBindingValues(rawValue[key]) };
-        });
-    }
-
-    return valuesUsed;
-}
 
  

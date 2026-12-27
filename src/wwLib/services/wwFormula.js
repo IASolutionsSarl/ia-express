@@ -1,11 +1,14 @@
 import { inject } from 'vue';
+import { cloneDeep } from 'lodash-es';
 import { evaluateCode, evaluateFormula, getValue } from '@/_common/helpers/code/customCode.js';
 
 export default {
     /**
      * @PUBLIC_API
      */
-    getValue,
+    getValue(rawValue, context, options = {}) {
+         return getValue(rawValue, context, options);
+    },
 
     /**
      * @PUBLIC_API

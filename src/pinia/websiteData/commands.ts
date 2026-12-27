@@ -9,6 +9,7 @@ import type {
     ComponentState,
     ComponentDefinition,
     DesignInfo,
+    ExportConfigPatch,
     PluginSettings,
     Plugin,
     Collection,
@@ -161,14 +162,15 @@ export function useWebsiteDataCommands({
         }): Promise<void> {
             if (!settings) return;
             const plugin = getters.pluginsById.value[pluginId];
-            if (plugin && !import.meta.env.VITE_APP_IS_EDITOR_DEV)
-                await window.wwLib.wwPlugin.saveSettings(
+            if (plugin && !import.meta.env.VITE_APP_IS_EDITOR_DEV) {
+                settings = await window.wwLib.wwPlugin.saveSettings(
                     pluginId,
                     settings.id,
                     settings.publicData,
                     settings.privateData
                 );
-            writers.updatePlugin({ pluginId, settings });
+            }
+            commands.updatePlugin({ pluginId, settings });
         },
          ensureStyleSourceIds: writers.ensureStyleSourceIds,
     };

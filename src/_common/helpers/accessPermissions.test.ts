@@ -213,4 +213,58 @@ describe('access permissions', () => {
         expect(accessErrorMessage(new Error('Network Error'))).toBe('');
         expect(accessErrorMessage(null, 'Failed')).toBe('Failed');
     });
+
+    it('uses the fixed Scheduled Tasks removal instructions in both response shapes', () => {
+        const refusal = {
+            code: 'CONNECTION_USED_BY_SCHEDULED_TASKS',
+            message: 'Untrusted server text',
+        };
+        const message =
+            'Scheduled Tasks uses this Supabase connection. Open Scheduled Tasks settings in the Editor before removing it. Uninstall Scheduled Tasks, or use Reset unused setup if the connection cannot be restored and the setup was never activated.';
+
+        expect(accessErrorMessage({ status: 409, error: refusal }, 'Failed to delete')).toBe(message);
+        expect(accessErrorMessage({ response: { status: 409, data: refusal } }, 'Failed to remove')).toBe(message);
+        expect(accessErrorMessage({ error: { code: 'constructor' } }, 'Failed')).toBe('Failed');
+    });
+
+    it('names only visible projects blocking Scheduled Tasks connection removal and escapes their names', () => {
+        const projects = [
+            { id: 'one', name: 'North & South' },
+            { id: 'two', name: '<Demo>' },
+            { id: 'unrelated', name: 'Unrelated' },
+        ];
+        const error = {
+            code: 'CONNECTION_USED_BY_SCHEDULED_TASKS',
+            projectIds: ['two', 'one', 'one'],
+            message: 'Untrusted server text',
+        };
+
+        const multiple = accessErrorMessage({ error }, 'Failed', projects);
+        expect(multiple).toContain('the Editors for “North &amp; South” and “&lt;Demo&gt;”');
+        expect(multiple).not.toMatch(/Unrelated|Untrusted server text|other affected projects/);
+
+        const single = accessErrorMessage({ error: { ...error, projectIds: ['two'] } }, 'Failed', projects);
+        expect(single).toContain('the Editor for “&lt;Demo&gt;”');
+        expect(single).not.toContain('North');
+    });
+
+    it('guides the user when some or all blocking projects cannot be named', () => {
+        const error = {
+            code: 'CONNECTION_USED_BY_SCHEDULED_TASKS',
+            projectIds: ['visible', 'private-id'],
+        };
+        const partial = accessErrorMessage({ error }, 'Failed', [{ id: 'visible', name: 'Visible' }]);
+        expect(partial).toContain('the Editor for “Visible”');
+        expect(partial).toContain('Ask a workspace admin about the other affected projects.');
+        expect(partial).not.toContain('private-id');
+
+        const unnamed = accessErrorMessage({ error }, 'Failed', []);
+        expect(unnamed).toContain('Check Scheduled Tasks settings in the affected projects');
+        expect(unnamed).not.toContain('private-id');
+        for (const projectIds of [undefined, 'visible', []]) {
+            expect(accessErrorMessage({ error: { ...error, projectIds } }, 'Failed', [])).toBe(
+                accessErrorMessage({ error })
+            );
+        }
+    });
 });

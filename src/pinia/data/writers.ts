@@ -1,18 +1,28 @@
+import { workflowResultWriters } from './workflowResults';
 import type { DataStateRefs } from './state';
 import type { Collection, Formula, Workflow, PageParameterVariable, PluginTrigger } from '../entities';
 import type { DataState } from './state';
-import { set } from 'lodash-es';
+import { isEqual, omit, set } from 'lodash-es';
 import { markRaw, toRaw } from 'vue';
 
 /** Private hydration and history writers. Native consumers use the store's commands. */
 
 export function useDataWriters({ stateRefs }: { stateRefs: DataStateRefs }) {
     const writers = {
-        setCollection(collection: Collection): void {
+        setCollection(collection: Collection, { preserveSingleValue = false } = {}): void {
             if (!stateRefs.collections.value[collection.id])
                 stateRefs.collections.value[collection.id] = {} as Collection;
             for (const key in collection) {
                 if (key === 'data') {
+                    if (
+                        preserveSingleValue &&
+                        collection.type === 'single' &&
+                        collection.data != null &&
+                        typeof collection.data !== 'object'
+                    ) {
+                        set(stateRefs.collections.value[collection.id], 'data', collection.data);
+                        continue;
+                    }
                     if (collection.data) {
                         set(stateRefs.collections.value[collection.id], 'data', markRaw(toRaw(collection.data)));
                     } else {
@@ -67,73 +77,7 @@ export function useDataWriters({ stateRefs }: { stateRefs: DataStateRefs }) {
         /*=============================================m_ÔÔ_m=============================================\
         WORKFLOWS
     \================================================================================================*/
-        setWorkflowActionResult({
-            workflowId,
-            actionId,
-            result,
-            error,
-            config,
-        }: {
-            workflowId: string;
-            actionId: string;
-            result: unknown;
-            error?: unknown;
-            config?: unknown;
-        }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.${actionId}.result`, result);
-            set(stateRefs.workflowsResults.value, `${workflowId}.${actionId}.error`, error);
-            if (config !== undefined) {
-                set(stateRefs.workflowsResults.value, `${workflowId}.${actionId}.config`, config);
-            }
-        },
-        setWorkflowDebugMetadata({ workflowId, metadata }: { workflowId: string; metadata: unknown }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.__metadata`, metadata || null);
-        },
-        setWorkflowError({ workflowId, value }: { workflowId: string; value: unknown }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.error`, value);
-        },
-        setWorkflowActionLoop({
-            workflowId,
-            actionId,
-            loop,
-        }: {
-            workflowId: string;
-            actionId: string;
-            loop: unknown;
-        }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.${actionId}.loop`, loop);
-        },
-        setWorkflowActionStream({
-            workflowId,
-            actionId,
-            stream,
-        }: {
-            workflowId: string;
-            actionId: string;
-            stream: unknown;
-        }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.${actionId}.stream`, stream);
-        },
-        setWorkflowVariable({
-            workflowId,
-            actionId,
-            value,
-            type,
-            scopeId,
-        }: {
-            workflowId: string;
-            actionId: string;
-            value: unknown;
-            type: string;
-            scopeId?: string;
-        }): void {
-            set(stateRefs.workflowsResults.value, `${workflowId}.variables.${actionId}`, { value, type, scopeId });
-        },
-        deleteWorkflowVariable({ workflowId, actionId }: { workflowId: string; actionId: string }): void {
-            if (stateRefs.workflowsResults.value[workflowId]?.variables) {
-                delete stateRefs.workflowsResults.value[workflowId].variables[actionId];
-            }
-        },
+        ...workflowResultWriters(stateRefs.workflowsResults),
         initGlobalWorkflow(workflowData: Workflow): void {
             set(stateRefs.globalWorkflows.value, workflowData.id, workflowData);
         },
@@ -147,15 +91,6 @@ export function useDataWriters({ stateRefs }: { stateRefs: DataStateRefs }) {
                 return;
             }
             set(stateRefs.globalWorkflows.value, workflowData.id, workflowData);
-        },
-        resetWorkflowsResult(): void {
-            stateRefs.workflowsResults.value = {};
-        },
-        resetWorkflowResult({ workflowId }: { workflowId: string }): void {
-            if (stateRefs.workflowsResults.value[workflowId]) {
-                const variables = stateRefs.workflowsResults.value[workflowId].variables;
-                stateRefs.workflowsResults.value[workflowId] = variables ? { variables } : {};
-            }
         },
      };
     return writers;

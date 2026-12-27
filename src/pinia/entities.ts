@@ -53,6 +53,10 @@ export interface Page {
     data?: unknown;
     [key: string]: unknown;
 }
+export interface ExportConfigPatch {
+    option: 'builtZip' | 'rawZip' | 'github';
+    enabled: boolean;
+}
 export interface DesignInfo {
     runtimeStyleIdStart?: number;
     id?: string;
@@ -167,6 +171,21 @@ export interface LibraryComponent extends LibraryItem {
     rootElementId?: string;
     inner?: { root?: string; variables?: Registry<DataRecord>; workflows?: Registry<Workflow>; [key: string]: unknown };
 }
+/** A real CSS rule of a library: `css` is the body wrapped by `selector`, emitted in the user layer `layer`. */
+export interface CssRule {
+    id: string;
+    libraryId?: string;
+    selector: string;
+    layer?: string;
+    css: string;
+    order?: number;
+}
+export interface CssLayer {
+    name: string;
+    zone: 'below' | 'above';
+    /** Its rules are emitted only when an element uses their classes. */
+    onDemand?: boolean;
+}
 export interface Library {
     id?: string;
     name?: string;
@@ -182,6 +201,8 @@ export interface Library {
     elements?: LibraryItem[];
     styles?: LibraryItem[];
     classes?: LibraryItem[];
+    cssRules?: CssRule[];
+    cssLayers?: CssLayer[] | null;
     components?: LibraryComponent[];
     componentsElements?: ComponentDefinition[];
     [key: string]: unknown;

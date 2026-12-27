@@ -1,21 +1,21 @@
  
-export async function fetchStaticCollectionsData() {
-    const collectionsToFetch = Object.values(wwLib.store.data.collections).filter(
-        collection => collection.mode === 'static'
-    );
-    await Promise.all(collectionsToFetch.map(cmsDataSet => wwLib.wwCollection.fetchCollection(cmsDataSet.id)));
-}
-
 export async function fetchNonStaticCollectionsData() {
+    const navigationId = wwLib.globalVariables._navigationId;
      /* wwFront:start */
-    await _fetchNonStaticCollectionsData(Object.values(wwLib.store.data.collections));
+    await _fetchNonStaticCollectionsData(Object.values(wwLib.store.data.collections), navigationId);
     /* wwFront:end */
 }
 
-export async function _fetchNonStaticCollectionsData(allCollections) {
+export async function _fetchNonStaticCollectionsData(
+    allCollections,
+    navigationId = wwLib.globalVariables._navigationId
+) {
+    if (navigationId !== wwLib.globalVariables._navigationId) return;
     const collectionsToFetch = allCollections.filter(collection => {
         const _collection = wwLib.store.data.collections[collection.id];
-        return _collection.mode !== 'static' && !_collection.isFetched && _collection.config.isAutoFetch;
+        return (
+            _collection && _collection.mode !== 'static' && !_collection.isFetched && _collection.config?.isAutoFetch
+        );
     });
     const collections = collectionsToFetch.filter(collection => {
         const collectionStr = JSON.stringify(collection);
@@ -25,15 +25,21 @@ export async function _fetchNonStaticCollectionsData(allCollections) {
     });
     if (!collections.length) return;
 
-    await Promise.all(collections.map(async collection => wwLib.wwCollection.fetchCollection(collection.id)));
+    await Promise.all(
+        collections.map(collection => {
+             return wwLib.wwCollection.fetchCollection(collection.id);
+        })
+    );
 
-    await _fetchNonStaticCollectionsData(allCollections);
+    await _fetchNonStaticCollectionsData(allCollections, navigationId);
 }
 
 export function resetCollections(resetPersistant) {
     const collections = Object.values(wwLib.store.data.collections);
     for (const collection of collections) {
-        if (collection.mode === 'static') continue;
+        if (collection.mode === 'static') {
+             continue;
+        }
         wwLib.store.data.setCollectionFetching({
             id: collection.id,
             isFetching: false,

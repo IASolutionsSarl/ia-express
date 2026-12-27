@@ -1,5 +1,5 @@
 import { ref, type UnwrapRef } from 'vue';
-import type { Registry, LibraryItem, LibraryComponent, Library } from '../entities';
+import type { Registry, LibraryItem, LibraryComponent, Library, CssRule } from '../entities';
 
 export function useLibrariesState() {
     return {

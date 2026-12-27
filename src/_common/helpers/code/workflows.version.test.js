@@ -74,7 +74,8 @@ vi.mock('@/pinia/editor/debugger.js', () => ({
     })),
 }));
 
-import { executeWorkflow } from './workflows.js';
+import { executeWorkflow, executeWorkflowAction } from './workflows.js?ww-target=editor';
+import { workflowTestPanel, workflowTestState } from '@/_front/use/editor/workflowTestState';
 import { executeWorkflow as executePublishedWorkflow } from './workflows.js?ww-target=front';
 
 describe('executeWorkflow actions and versioned formula handling', () => {
@@ -113,6 +114,127 @@ describe('executeWorkflow actions and versioned formula handling', () => {
                 updateValue,
             },
         });
+    });
+
+    const destination = 'https://example.test/next?cart=1#pay';
+    it('only requests the editor tab for same-tab external HTTPS actions', async () => {
+        const open = preview(false, null);
+        const request = vi.fn();
+        wwLib.editor.requestExternalNavigation = request;
+        wwLib.editor.managerOrigin = 'https://editor.test';
+        await executeWorkflow(navigate(false));
+        expect(request).toHaveBeenCalledExactlyOnceWith(destination);
+        expect(open).not.toHaveBeenCalled();
+        await executeWorkflow(navigate(true));
+        await executeWorkflow(navigate(false, 'https://editor.test/'));
+        await executeWorkflow(navigate(false, '/orders'));
+        expect(request).toHaveBeenCalledOnce();
+        expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(destination));
+    });
+
+    function navigate(openInNewTab, externalUrl = destination) {
+        return {
+            id: 'navigate',
+            firstAction: 'go',
+            actions: { go: { id: 'go', type: 'change-page', navigateMode: 'external', externalUrl, openInNewTab } },
+        };
+    }
+
+    function preview(isActive, tab) {
+        const open = vi.fn(() => tab);
+        const front = { open, location: { href: 'https://canvas.test/' }, navigator: { userActivation: { isActive } } };
+        Object.assign(wwLib, {
+            editor: { isolatedCanvas: true },
+            getFrontWindow: () => front,
+            wwNotification: { open: vi.fn() },
+            $emit: vi.fn(),
+        });
+        return open;
+    }
+
+    describe.each([false, true])('external navigation with new tab %s', openInNewTab => {
+        it.each([true, false])('offers a retry if blocked or expired (active %s)', async isActive => {
+            const open = preview(isActive, null);
+            await executeWorkflow(navigate(openInNewTab));
+            expect(open).toHaveBeenCalledTimes(isActive ? 1 : 0);
+            if (isActive) expect(open).toHaveBeenCalledExactlyOnceWith(destination, '_blank');
+            expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(destination));
+            expect(wwLib.wwNotification.open).not.toHaveBeenCalled();
+        });
+
+        it('detaches the single Preview tab before loading the destination', async () => {
+            const tab = { opener: {} };
+            const open = preview(true, tab);
+            const execution = await executeWorkflow(navigate(openInNewTab));
+            expect(execution.error).toBeUndefined();
+            expect(open).toHaveBeenCalledExactlyOnceWith(destination, '_blank');
+            expect(tab.opener).toBeNull();
+            expect(wwLib.$emit).not.toHaveBeenCalledWith('canvas:externalLink', expect.anything());
+            expect(wwLib.wwNotification.open).toHaveBeenCalledTimes(openInNewTab ? 0 : 1);
+        });
+
+        it('respects the configured target in published apps', async () => {
+            const open = vi.fn();
+            wwLib.getFrontWindow = () => ({ open });
+            await executePublishedWorkflow(navigate(openInNewTab));
+            expect(open).toHaveBeenCalledExactlyOnceWith(destination, openInNewTab ? '_blank' : '_self');
+        });
+    });
+
+    it('leaves mailto links to the browser even after a delay', async () => {
+        const open = preview(false, null);
+        await executeWorkflow(navigate(false, 'mailto:qa@example.test'));
+        expect(open).toHaveBeenCalledExactlyOnceWith('mailto:qa@example.test', '_blank', 'noopener');
+        expect(wwLib.$emit).not.toHaveBeenCalledWith('canvas:externalLink', expect.anything());
+    });
+
+    it.each([
+        ['/orders?year=2026#paid', 'https://shop.example.test/orders?year=2026#paid'],
+        ['./shipping', 'https://shop.example.test/shipping'],
+        ['#summary', 'https://shop.example.test/#summary'],
+        ['?q=1', 'https://shop.example.test/?q=1'],
+        ['//other.example.test/next', 'https://other.example.test/next'],
+        [destination, destination],
+    ])('resolves %s against the published base for the Preview retry', async (address, expected) => {
+        preview(false, null);
+        wwLib.globalContext = { browser: { url: 'https://shop.example.test/fr/cart/details?view=all' } };
+        await executeWorkflow(navigate(false, address));
+        expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(expected));
+    });
+
+    it.each([
+        ['app', './shipping', 'https://shop.example.test/app/fr/cart/details/shipping'],
+        ['app', '#summary', 'https://shop.example.test/app/fr/cart/details/app#summary'],
+        ['app/', './shipping', 'https://shop.example.test/app/fr/cart/details/app/shipping'],
+        ['/account/', './shipping', 'https://shop.example.test/account/shipping'],
+        ['/account/', '/orders', 'https://shop.example.test/orders'],
+        ['/account', '?q=1', 'https://shop.example.test/account?q=1'],
+        ['https://docs.example.test/help/', '#summary', 'https://docs.example.test/help/#summary'],
+        ['http://[', './shipping', 'https://shop.example.test/fr/cart/shipping'],
+    ])('respects a custom base %s for %s in Preview', async (publishedBaseHref, address, expected) => {
+        preview(false, null);
+        wwLib.globalContext = { browser: { url: 'https://shop.example.test/fr/cart/details?view=all' } };
+        wwLib.$store.getters['websiteData/getDesignInfo'] = { publishedBaseHref };
+        await executeWorkflow(navigate(false, address));
+        expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(expected));
+    });
+
+    it.each([
+        ['/orders', 'https://shop.example.test/orders'],
+        ['./shipping', 'https://shop.example.test/app/qa/deep/links/shipping'],
+        ['?q=1', 'https://shop.example.test/app/qa/deep/links/app?q=1'],
+        ['#x', 'https://shop.example.test/app/qa/deep/links/app#x'],
+        ['page-two', 'https://shop.example.test/app/qa/deep/links/page-two'],
+        ['../x', 'https://shop.example.test/app/qa/deep/x'],
+    ])('opens %s on the published host while the location reports the editor', async (address, expected) => {
+        preview(false, null);
+        wwLib.globalContext = { browser: { url: 'http://shop-editor.localhost:8080/qa/deep/links?view=all#old' } };
+        wwLib.$store.getters['websiteData/getDesignInfo'] = {
+            publishedHost: 'shop.example.test',
+            publishedBaseHref: 'app',
+        };
+        await executeWorkflow(navigate(false, address));
+        expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(expected));
     });
 
     it('copies from the canvas window when the editor document cannot write to the clipboard', async () => {
@@ -278,6 +400,30 @@ describe('executeWorkflow actions and versioned formula handling', () => {
         expect(mockBackTableViewsStore.fetchData).not.toHaveBeenCalled();
     });
 
+    it('keeps results from individual tests with their owner and repeated instance', async () => {
+        const workflow = {
+            id: 'shared',
+            firstAction: 'previous',
+            actions: {
+                previous: { id: 'previous', type: 'return', value: 'first row' },
+                read: {
+                    id: 'read',
+                    type: 'return',
+                    value: { __wwtype: 'f', code: 'context.workflow.previous?.result' },
+                },
+            },
+        };
+        const first = workflowTestPanel(crypto.randomUUID(), workflow, null).store;
+        const second = workflowTestPanel(crypto.randomUUID(), workflow, null).store;
+        await executeWorkflow(workflow, { context: { [workflowTestState]: first } });
+        await executeWorkflowAction(workflow, 'read', { context: { [workflowTestState]: second } });
+        expect(first.workflowResultsById.shared.previous.result).toBe('first row');
+        expect(second.workflowResultsById.shared.previous).toBeUndefined();
+        expect(second.workflowResultsById.shared.read.result).toBeUndefined();
+        await executeWorkflowAction(workflow, 'read', { context: { [workflowTestState]: first } });
+        expect(first.workflowResultsById.shared.read.result).toBe('first row');
+    });
+
     it('keeps legacy workflows non-fatal when a config formula fails', async () => {
         const execution = await executeWorkflow({
             id: 'workflow-v1',
@@ -408,6 +554,44 @@ describe('executeWorkflow actions and versioned formula handling', () => {
             config: {
                 value: 'resolved value',
             },
+        });
+    });
+
+    describe.each([false, true])('Chromium Preview with new tab %s', openInNewTab => {
+        function chromium(tab) {
+            const open = preview(true, tab);
+            const { navigator } = wwLib.getFrontWindow();
+            navigator.userAgentData = { brands: [{ brand: 'Chromium' }] };
+            return open;
+        }
+
+        it('detaches a reserved tab before navigating so a delayed success never prompts again', async () => {
+            // The reserved tab inherits the canvas referrer policy: only a noreferrer link keeps it empty.
+            const link = {
+                click: vi.fn(() =>
+                    expect([tab.opener, link.href, link.rel]).toEqual([null, destination, 'noreferrer'])
+                ),
+            };
+            const tab = { opener: {}, document: { createElement: vi.fn(() => link) }, location: { replace: vi.fn() } };
+            const open = chromium(tab);
+            // Chrome can open a delayed cross-origin destination without returning a handle.
+            open.mockImplementation(url => (url === 'about:blank' ? tab : null));
+            const execution = await executeWorkflow(navigate(openInNewTab));
+            expect(execution.error).toBeUndefined();
+            expect(open).toHaveBeenCalledExactlyOnceWith('about:blank', '_blank');
+            expect(tab.document.createElement).toHaveBeenCalledExactlyOnceWith('a');
+            expect(link.click).toHaveBeenCalledOnce();
+            expect(tab.location.replace).not.toHaveBeenCalled();
+            expect(wwLib.$emit).not.toHaveBeenCalledWith('canvas:externalLink', expect.anything());
+            expect(wwLib.wwNotification.open).toHaveBeenCalledTimes(openInNewTab ? 0 : 1);
+        });
+
+        it('offers the destination when the browser blocks the reserved tab', async () => {
+            const open = chromium(null);
+            await executeWorkflow(navigate(openInNewTab));
+            expect(open).toHaveBeenCalledExactlyOnceWith('about:blank', '_blank');
+            expect(wwLib.$emit).toHaveBeenCalledWith('canvas:externalLink', new URL(destination));
+            expect(wwLib.wwNotification.open).not.toHaveBeenCalled();
         });
     });
 });

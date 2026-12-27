@@ -37,6 +37,8 @@ export type CompiledStyleDeclaration = {
     value: unknown;
     isDefault?: boolean;
     rule?: CompiledStyleRuleTarget;
+    /** Emitted `!important`, including on a custom property (the legacy `!important` suffix only works on standard ones). */
+    important?: boolean;
 };
 
 /** Optional rule target for declarations emitted outside the current surface rule. */

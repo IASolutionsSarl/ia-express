@@ -22,7 +22,7 @@
 </template>
 
 <script>
-import { ref, inject, provide, computed, reactive, onBeforeUnmount, toRef } from 'vue';
+ import { ref, inject, provide, computed, reactive, onBeforeUnmount, toRef } from 'vue';
 import { getComponentBaseUid } from '@/_common/helpers/component/component.js';
  import wwElementComponent from '@/_front/components/wwElementComponent.vue';
 import { useComponentData, useComponentTriggerEvent, useLibraryComponentWorkflow } from '@/_common/use/useComponent.js';

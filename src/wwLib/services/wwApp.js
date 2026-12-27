@@ -1,4 +1,4 @@
-import { appendStyleSheet } from '@/_common/helpers/styleSheetLoader';
+ import { appendStyleSheet } from '@/_common/helpers/styleSheetLoader';
 
 export default {
     /**
@@ -21,7 +21,7 @@ export default {
      * @PUBLIC_API
      */
     addScriptToHead(scriptUrl, attributes = {}, options = {}) {
-        options = { once: true, editor: false, ...options };
+        options = { once: true, ...options };
         if (!scriptUrl) {
             return;
         }
@@ -52,8 +52,7 @@ export default {
                         return reject();
                     };
                     wwLib.getFrontDocument().head.appendChild(styleToAdd);
-
-                 }
+                }
             } catch (e) {
                 return reject(e);
             }
@@ -76,7 +75,6 @@ export default {
             const loadOptions = { id, attributes, preferCors: false };
              const loaded = appendStyleSheet(document, styleUrl, loadOptions);
 
- 
             return loaded.then(() => {
                 wwLib.$emit('wwUtils:newStyle-' + id);
             });

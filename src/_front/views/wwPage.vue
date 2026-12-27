@@ -41,7 +41,7 @@ import { getBackgroundStyle } from '@/_front/helpers/wwBackgroungStyle.js';
 
 import wwFrontPopup from '@/_front/components/wwFrontPopup.vue';
 import { usePageStyleCompilerRuntime } from '@/_front/use/useStyleCompilerRuntime';
-
+ 
 /* wwFront:start */
 import { useHead } from '@unhead/vue';
 /* wwFront:end */

@@ -504,6 +504,7 @@ function getSourceParentRef(data: StyleSourceData, kind: 'element' | 'section') 
     };
 }
 
+ 
 function isDirectSectionChild(data: StyleSourceData) {
     const sectionUid = data.parentSectionId;
     if (!sectionUid) return false;
@@ -511,7 +512,9 @@ function isDirectSectionChild(data: StyleSourceData) {
     const sectionRootElements = getSections()[sectionUid]?.content?.default?.wwObjects;
     if (!Array.isArray(sectionRootElements)) return false;
 
+     /* wwFront:start */
     return sectionRootElements.some(element => element?.uid === data.uid);
+    /* wwFront:end */
 }
 
 function normalizeInheritedCapabilities(value: unknown): StyleInheritanceCapability[] {
@@ -580,12 +583,16 @@ function createStateReader(data: StyleSourceData, domain: StylePropertyDomain, s
             return getStringArray(data._state?.subClasses?.[toStorageState(state)]?.[classId]);
         },
         breakpoint(name) {
-            return {
-                property(propertyName) {
+             return {
+                 property(propertyName) {
+                     /* wwFront:start */
                     return getPropertySlot(data, domain, state, name)?.[propertyName];
+                    /* wwFront:end */
                 },
                 customCss() {
+                     /* wwFront:start */
                     return getPropertySlot(data, domain, state, name)?.customCss;
+                    /* wwFront:end */
                 },
                 customCssProperty(propertyName) {
                     return getPropertySlot(data, domain, state, name)?.customCss?.[propertyName];

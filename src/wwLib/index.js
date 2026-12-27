@@ -1,11 +1,13 @@
 import emitter from 'tiny-emitter/instance';
+import { shallowReactive } from 'vue';
 import services from './services/index.js';
+import { pageSanitizer } from './pageSanitizer.js';
 
  /* wwFront:start */
 // eslint-disable-next-line no-undef
 import plugin_2bd1c688_31c5_443e_ae25_59aa5b6431fb from '@weweb-internal/ext-plugin-2bd1c688-31c5-443e-ae25-59aa5b6431fb';
-import plugin_f9ef41c3_1c53_4857_855b_f2f6a40b7186 from '@weweb-internal/ext-plugin-f9ef41c3-1c53-4857-855b-f2f6a40b7186';
 import plugin_1fa0dd68_5069_436c_9a7d_3b54c340f1fa from '@weweb-internal/ext-plugin-1fa0dd68-5069-436c-9a7d-3b54c340f1fa';
+import plugin_f9ef41c3_1c53_4857_855b_f2f6a40b7186 from '@weweb-internal/ext-plugin-f9ef41c3-1c53-4857-855b-f2f6a40b7186';
 // The token maps of the newer types: `typeof` keeps an empty map when a publisher older than this code leaves the
 // placeholder in place.
 // eslint-disable-next-line no-undef
@@ -27,6 +29,8 @@ import { disposePinia } from 'pinia';
 let runtimeActivationError;
 
 export default {
+    // Components can mount before a plugin bundle finishes loading.
+    wwPlugins: shallowReactive({}),
     /** @type {import('@/pinia/storeRegistry').StoreRegistry} */
     store: undefined,
     /** @internal Install native store references for this application instance. */
@@ -61,7 +65,6 @@ export default {
     env: process.env.NODE_ENV,
     runtimeActivated: false,
     async initFront({ router, store, staticRendering = false }) {
- 
         this.front.router = router;
         /* wwFront:start */
         this.$store = store;
@@ -70,15 +73,16 @@ export default {
         //Init services
         this.wwLog.init();
 
- 
+        /* wwFront:start */
         await this.wwWebsiteData.init();
+        /* wwFront:end */
         this.wwLang.init(router);
 
         /* wwFront:start */
         // eslint-disable-next-line no-undef
         wwLib.wwPluginHelper.registerPlugin('plugin-2bd1c688-31c5-443e-ae25-59aa5b6431fb', plugin_2bd1c688_31c5_443e_ae25_59aa5b6431fb);
-wwLib.wwPluginHelper.registerPlugin('plugin-f9ef41c3-1c53-4857-855b-f2f6a40b7186', plugin_f9ef41c3_1c53_4857_855b_f2f6a40b7186);
 wwLib.wwPluginHelper.registerPlugin('plugin-1fa0dd68-5069-436c-9a7d-3b54c340f1fa', plugin_1fa0dd68_5069_436c_9a7d_3b54c340f1fa);
+wwLib.wwPluginHelper.registerPlugin('plugin-f9ef41c3-1c53-4857-855b-f2f6a40b7186', plugin_f9ef41c3_1c53_4857_855b_f2f6a40b7186);
         /* wwFront:end */
 
  
@@ -223,14 +227,15 @@ wwLib.wwPluginHelper.registerPlugin('plugin-1fa0dd68-5069-436c-9a7d-3b54c340f1fa
              return {
                 url: window.location.origin + currentRoute.fullPath,
                 path: currentRoute.path,
+                domain: window.location.hostname,
+                baseUrl: window.location.origin,
                 // verify if auth plugin
                  /* wwFront:start */
                 // eslint-disable-next-line no-dupe-keys
                 source: currentQueries._source,
                 /* wwFront:end */
-                query: currentQueries,
-                domain: window.location.hostname,
-                baseUrl: window.location.origin,
+                query:
+                           currentQueries,
                 breakpoint: wwLib.store.front.activeScreenSize,
                 environment: wwLib.getEnvironment(),
                 theme: wwLib.store.front.resolvedTheme,
@@ -278,17 +283,14 @@ wwLib.wwPluginHelper.registerPlugin('plugin-1fa0dd68-5069-436c-9a7d-3b54c340f1fa
      * @PUBLIC_API
      */
     getFrontWindow() {
-        // This is called for every compiled CSS declaration and Vue timing measurement.
-        // In the canvas document there is no nested editor iframe: a class selector would
-        // scan the entire rendered page on every call. The editor iframe has a fixed ID.
-        return document.getElementById('ww-manager-iframe')?.contentWindow || window;
+         return window;
     },
 
     /**
      * @PUBLIC_API
      */
     getFrontDocument() {
-        return this.getFrontWindow().document;
+        return this.getFrontWindow()?.document ?? null;
     },
 
     /**
@@ -424,43 +426,10 @@ wwLib.wwPluginHelper.registerPlugin('plugin-1fa0dd68-5069-436c-9a7d-3b54c340f1fa
      */
     useIcons() {
         const store = wwLib.store.icons;
-        return {
+         return {
             getIcon: store.getIcon,
         };
     },
 };
 
  
-function pageSanitizer(page) {
-    const keysToInclude = [
-        'id',
-        'name',
-        'folder',
-        'metaImage',
-        'pageLoaded',
-        'paths',
-        'langs',
-        'meta',
-        'title',
-        'sections',
-        'pageUserGroups',
-    ];
-
-    const _page = {};
-    keysToInclude.forEach(key => {
-        _page[key] = page[key];
-    });
-
-    _page.meta && delete _page.meta.__typename;
-    for (const section of _page.sections || []) {
-        delete section.__typename;
-    }
-
-    const lang = wwLib.store.front.lang;
-    if (_page.paths) _page.path = _page.paths[lang] || _page.paths.default;
-    else _page.path = null;
-
-    _page.lang = lang;
-
-    return _page;
-}

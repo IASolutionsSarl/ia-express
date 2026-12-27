@@ -46,6 +46,26 @@ describe('useIntegrationsStore', () => {
         }));
     });
 
+    it('keeps project connection SDKs out of management on load, reconnect and environment inspection', async () => {
+        vi.stubEnv('WW_EDITOR_ROLE', 'manager');
+        try {
+            const pinia = createPinia();
+            setActivePinia(pinia);
+            wwLib.$pinia = pinia;
+            const { useIntegrationsStore } = await import('./integrations.js');
+            const store = useIntegrationsStore(pinia);
+            store.addConnection({ id: 'fixture', name: 'Fixture', integration: 'supabase', config: {} });
+            await store.initializeInstances();
+            await store.initializeConnectionInstance('fixture');
+            expect(await store.buildConnectionInstanceForEnv('fixture', 'staging')).toBeNull();
+            expect(store.getCodeExposedConnections().map(connection => connection.id)).toEqual(['fixture']);
+            expect(store.getInstance('fixture')).toBeNull();
+            expect(mocks.initializeConnection).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('reactively exposes a connection after its instance initializes', async () => {
         const pinia = createPinia();
         setActivePinia(pinia);

@@ -5,6 +5,19 @@ import { createPinia } from 'pinia';
 import { useWebsiteDataStore } from './index';
 
 describe('websiteData state mutations', () => {
+    it('keeps equally named installations and their settings under their own IDs', () => {
+        const pinia = createPinia();
+        const store = useWebsiteDataStore(pinia);
+        const mutations = createStoreRegistry(pinia).websiteData.writers;
+        for (const id of ['first', 'second']) {
+            mutations.addPlugin({ id, name: 'Integration', namespace: id, settings: { publicData: { marker: id } } });
+        }
+        expect(store.$state.plugins.map(plugin => [plugin.id, plugin.settings.publicData.marker])).toEqual([
+            ['first', 'first'],
+            ['second', 'second'],
+        ]);
+    });
+
     it('removes exact class and subclass mappings when deleting a state', () => {
         const pinia = createPinia();
         const store = useWebsiteDataStore(pinia);

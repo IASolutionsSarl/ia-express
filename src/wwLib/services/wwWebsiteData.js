@@ -28,7 +28,6 @@ export default {
 
     async fetchPage(pageId) {
  
- 
         await fetchData(pageId);
     },
 
@@ -116,7 +115,7 @@ export default {
 };
 
 async function fetchData(pageId) {
-    if (!pageId) return;
+     if (!pageId) return;
 
     let page;
 

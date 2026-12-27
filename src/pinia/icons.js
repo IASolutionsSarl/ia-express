@@ -4,7 +4,7 @@ export const useIconsStore = defineStore('icons', () => {
     let values = {};
  
     return {
-        async getIcon(name) {
+        async getIcon(name, options = {}) {
              /* wwFront:start */
             if (values[name]) {
                 return await values[name];

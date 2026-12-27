@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+    readonly WW_CANVAS_BASE: string;
     readonly VITE_APP_ADMIN_URL: string;
     readonly VITE_APP_API_URL: string;
     readonly VITE_APP_API_WEBSOCKETS: string;
@@ -19,6 +20,7 @@ interface ImportMetaEnv {
     readonly VITE_APP_LOG_INGEST_URL?: string;
     readonly VITE_APP_PLUGINS_URL: string;
     readonly VITE_APP_PREVIEW_URL: string;
+    readonly VITE_APP_PUBLISHED_URL?: string;
     readonly VITE_APP_SEGMENT_KEY: string;
     readonly VITE_APP_STRIPE_PUBLIC_KEY: string;
     readonly VITE_APP_SURVEYS_API_URL: string;

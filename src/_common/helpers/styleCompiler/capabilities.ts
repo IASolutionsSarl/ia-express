@@ -32,6 +32,10 @@ const VALID_DISPLAY_VALUES = new Set([
     'table-row-group',
 ]);
 
+export function isDisplayKeyword(value: string) {
+    return VALID_DISPLAY_VALUES.has(value);
+}
+
 /**
  * Returns normalized capabilities for a source.
  */
@@ -116,7 +120,7 @@ export function normalizeDisplayValue(
         // Invalid display values are normalized to the first allowed value. Letting the browser
         // ignore invalid CSS would keep an old declaration active after data changes.
         if (
-            VALID_DISPLAY_VALUES.has(normalizedDisplayValue) &&
+            isDisplayKeyword(normalizedDisplayValue) &&
             (!restrictToAllowedValues || allowedValues.includes(normalizedDisplayValue))
         ) {
             return normalizedDisplayValue;

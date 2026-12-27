@@ -1,5 +1,14 @@
 // Bounded snapshot of arbitrary runtime values for remote workflow diagnostics (WW-6080).
 // Work is bounded by a node budget, depth, per-container item counts and the exact UTF-8 size of the JSON output.
+// With a redactor, passwords, tokens and secrets are masked in the copy (WW-6128); the input is never changed.
+import {
+    REDACTED_VALUE,
+    isHeaderContainer,
+    isRedactableValue,
+    isSensitivePair,
+    type ActionRedaction,
+    type Redactor,
+} from './logRedaction.ts';
 
 export const CAPTURE_LIMITS = Object.freeze({
     maxNodes: 4000,
@@ -36,6 +45,7 @@ export type CaptureOptions = {
     maxPathLength?: number;
     skipKeys?: ReadonlySet<string>;
     detectFileLike?: boolean;
+    redactor?: Redactor | null;
 };
 
 export type CaptureResult = {
@@ -49,9 +59,10 @@ export type CaptureResult = {
 
 type PathFrame = { parent: PathFrame | null; key: string | number } | null;
 
-type State = Required<Omit<CaptureOptions, 'budget' | 'skipKeys'>> & {
+type State = Required<Omit<CaptureOptions, 'budget' | 'skipKeys' | 'redactor'>> & {
     budget: NodeBudget;
     skipKeys: ReadonlySet<string> | null;
+    redactor: Redactor | null;
     seen: WeakSet<object>;
     nodes: number;
     truncationCount: number;
@@ -113,10 +124,12 @@ export function normalizeDiagnosticText(value: string): string {
 }
 
 // Longest prefix whose JSON literal (quotes included) fits maxBytes; inspects at most maxBytes characters.
+// `alreadyCut`: `value` is itself a prefix of the original string, so it always ends with the suffix.
 function fitJsonString(
     value: string,
     maxBytes: number,
-    suffix = STRING_SUFFIX
+    suffix = STRING_SUFFIX,
+    alreadyCut = false
 ): { text: string; bytes: number; cut: boolean } {
     let bytes = 2;
     let index = 0;
@@ -126,7 +139,7 @@ function fitJsonString(
         bytes += char.bytes;
         index += char.units;
     }
-    if (index >= value.length) return { text: normalizeDiagnosticText(value), bytes, cut: false };
+    if (index >= value.length && !alreadyCut) return { text: normalizeDiagnosticText(value), bytes, cut: false };
 
     const suffixBytes = suffix.length;
     while (index > 0 && bytes + suffixBytes > maxBytes) {
@@ -166,7 +179,10 @@ function placeholder(state: State, frame: PathFrame, type: string, details?: Rec
 }
 
 function captureString(state: State, frame: PathFrame, value: string, room: number): Captured {
-    const fitted = fitJsonString(value, Math.min(room, state.maxStringBytes));
+    const maxBytes = Math.min(room, state.maxStringBytes);
+    // A JSON character takes at least one byte, so at most maxBytes characters can be kept.
+    const redacted = state.redactor ? state.redactor.redactPrefix(value, maxBytes) : { text: value, cut: false };
+    const fitted = fitJsonString(redacted.text, maxBytes, STRING_SUFFIX, redacted.cut);
     if (fitted.cut) record(state, frame, 'string', { originalLength: value.length });
     return { value: fitted.text, bytes: fitted.bytes };
 }
@@ -241,7 +257,38 @@ function readIndex(value: ArrayLike<unknown>, index: number): unknown {
 // Entries carry a reader so keys past the limits are counted without invoking their getters.
 type Entry = [key: string, read: () => unknown];
 
-function visitEntries(state: State, frame: PathFrame, entries: Iterable<Entry>, depth: number, room: number): Captured {
+// The rules of the action an entry belongs to: logs are keyed by action id at their root.
+function actionScope(state: State, frame: PathFrame): { scope: ActionRedaction | null; depth: number } {
+    let depth = 0;
+    let root: PathFrame = frame;
+    while (root?.parent) {
+        root = root.parent;
+        depth += 1;
+    }
+    const actions = state.redactor?.actions;
+    const id = root?.key;
+    const scope = actions && typeof id === 'string' && Object.hasOwn(actions, id) ? actions[id] : null;
+    return { scope, depth };
+}
+
+// A header container, or an item of an array inside one (`headers: [{ key, value }]`).
+function inHeaderContainer(frame: PathFrame): boolean {
+    let cursor = frame;
+    while (cursor && typeof cursor.key === 'number') cursor = cursor.parent;
+    return !!cursor && isHeaderContainer(cursor.key);
+}
+
+function isMaskedEntry(state: State, frame: PathFrame, key: string, pair: boolean): boolean {
+    const redactor = state.redactor;
+    if (!redactor) return false;
+    if (pair && key === 'value') return true;
+    const { scope, depth } = frame ? actionScope(state, frame) : { scope: null, depth: -1 };
+    if (redactor.isSensitiveEntry(frame ? frame.key : null, key, scope)) return true;
+    // A bare secret result: { [actionId]: { result: '<token>' } }.
+    return depth === 0 && key === 'result' && !!scope?.result;
+}
+
+function visitEntries(state: State, frame: PathFrame, entries: Iterable<Entry>, depth: number, room: number, pair = false): Captured {
     const out: Record<string, unknown> = Object.create(null);
     let bytes = 2;
     let kept = 0;
@@ -259,7 +306,8 @@ function visitEntries(state: State, frame: PathFrame, entries: Iterable<Entry>, 
             dropped += 1;
             continue;
         }
-        const child = readSafely(read);
+        let child = readSafely(read);
+        if (child !== UNREADABLE && isRedactableValue(child) && isMaskedEntry(state, frame, key, pair)) child = REDACTED_VALUE;
         if (child === undefined) {
             // JSON omits it, but reading it was still work (possibly a getter).
             state.budget.remaining -= 1;
@@ -353,7 +401,8 @@ function visitObject(state: State, frame: PathFrame, value: object, depth: numbe
         return visitEntries(state, frame, fieldEntries(file), depth, room);
     }
     if (value instanceof Set) return visitArray(state, frame, lazyArray(value, state.maxArrayItems), depth, room);
-    return visitEntries(state, frame, ownEntries(state, frame, value), depth, room);
+    const pair = !!state.redactor && isSensitivePair(value, inHeaderContainer(frame));
+    return visitEntries(state, frame, ownEntries(state, frame, value), depth, room, pair);
 }
 
 // Copies at most `limit` set values, keeping the real size for the dropped count.
@@ -387,6 +436,9 @@ function visit(
             return { value, bytes: value ? 4 : 5 };
         case 'number': {
             if (!Number.isFinite(value)) return { value: null, bytes: 4 };
+            // A number whose digits hold a secret (a numeric PIN or code) is kept as a masked string.
+            const redacted = state.redactor ? state.redactor.redactNumber(value) : value;
+            if (typeof redacted === 'string') return captureString(state, frame, redacted, room);
             const text = JSON.stringify(value);
             return text.length > room ? placeholder(state, frame, 'maxTotalBytes') : { value, bytes: text.length };
         }
@@ -422,6 +474,7 @@ export function captureBounded(value: unknown, options: CaptureOptions): Capture
         maxPathLength: options.maxPathLength ?? CAPTURE_LIMITS.maxPathLength,
         skipKeys: options.skipKeys ?? null,
         detectFileLike: options.detectFileLike ?? false,
+        redactor: options.redactor ?? null,
         seen: new WeakSet(),
         nodes: 0,
         truncationCount: 0,

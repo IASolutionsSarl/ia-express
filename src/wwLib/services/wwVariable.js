@@ -9,7 +9,7 @@ export default {
      */
     getValue(variableId) {
         const variablesStore = wwLib.store.variables;
-        return variablesStore.values[variableId];
+         return variablesStore.values[variableId];
     },
 
     /**

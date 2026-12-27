@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import type { Registry, LibraryItem, LibraryComponent } from '../entities';
+import type { Registry, LibraryItem, LibraryComponent, CssRule } from '../entities';
 import type { LibrariesStateRefs } from './state';
 
 /** Derive values from this application's existing state refs. */

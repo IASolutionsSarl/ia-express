@@ -4,13 +4,14 @@ export default {
     isInitialized: ref(false),
     get plugin() {
         if (!wwLib.store.websiteData.authPlugin) return null;
-        return wwLib.wwPlugins[wwLib.store.websiteData.authPlugin?.namespace];
+        return wwLib.wwPlugins?.[wwLib.store.websiteData.authPlugin.namespace];
     },
     async init() {
         if (this.isInitialized.value) return;
         if (this.plugin?._initAuth) {
             try {
-                await wwLib.wwPluginHelper.waitPluginsLoaded();
+                // The isolated canvas has already awaited its selected provider before routing.
+                if (!wwLib.editor?.isolatedCanvas) await wwLib.wwPluginHelper.waitPluginsLoaded();
                 await this.plugin._initAuth();
             } catch (error) {
                 wwLib.wwLog.error('Error while initializing auth', error);

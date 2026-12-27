@@ -58,7 +58,7 @@ export const usePopupStore = defineStore('popups', () => {
     }
 
     function close(uid, data) {
-        delete instances.value[uid];
+         delete instances.value[uid];
         if (onClosePromises[uid]) {
             onClosePromises[uid](data);
             delete onClosePromises[uid];

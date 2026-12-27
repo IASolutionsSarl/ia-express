@@ -1,3 +1,5 @@
+import { escape } from 'lodash-es';
+
 /**
  * What a member may do: across the workspace, on the projects they open and on the workspace connections they use.
  * Each member has a role, which holds the permissions of each kind: across the workspace (`workspace`), and by default
@@ -232,7 +234,12 @@ const DENIED_WHERE: Record<AccessKind, string> = {
 };
 
 /** A call the server refused, as it words it: `{ code, permission, scope }`. */
-export type AccessRefusal = { code?: string; permission?: string; scope?: string };
+export type AccessRefusal = { code?: string; permission?: string; scope?: string; projectIds?: unknown };
+
+export function readAccessRefusal(err: unknown): AccessRefusal | undefined {
+    const failure = err as { error?: AccessRefusal; response?: { data?: AccessRefusal } } | null | undefined;
+    return failure?.response?.data || failure?.error;
+}
 
 /**
  * Why the server refused a call for a missing permission (403 `{ code: 'PERMISSION_DENIED', permission, scope }`):
@@ -250,6 +257,9 @@ export function permissionDeniedText({ permission, scope }: AccessRefusal = {}):
     }
     return `You need ${permissionsPhrase(kind, [permission])} to do this. Ask someone with full access to the workspace.`;
 }
+
+export const SCHEDULED_TASKS_CONNECTION_REMOVAL_MESSAGE =
+    'Scheduled Tasks uses this Supabase connection. Open Scheduled Tasks settings in the Editor before removing it. Uninstall Scheduled Tasks, or use Reset unused setup if the connection cannot be restored and the setup was never activated.';
 
 /** What the access rules refuse a call for, as the user should read it, by `code`. */
 const ACCESS_ERROR_MESSAGES: Record<string, string> = {
@@ -285,15 +295,47 @@ const ACCESS_ERROR_MESSAGES: Record<string, string> = {
         "A project authenticates its users through this connection. Change the project's authentication before removing it.",
     CONNECTION_USED_BY_STORAGE:
         "A project stores its files through this connection. Change the project's storage before removing it.",
+    CONNECTION_USED_BY_SCHEDULED_TASKS: SCHEDULED_TASKS_CONNECTION_REMOVAL_MESSAGE,
+    PROJECT_TRANSFER_JOBS_WORKSPACE_CONNECTION:
+        'Scheduled Tasks uses a Supabase connection from this workspace. Uninstall Scheduled Tasks or switch to project-owned storage before transferring.',
+    JOBS_CONFIGURATION_BUSY: 'The Scheduled Tasks setup is being changed. Wait for it to finish and try again.',
+    PROJECT_WORKSPACE_CHANGED: 'The project has already changed workspaces. Reload the dashboard and try again.',
 };
+
+export type VisibleProject = { id: string; name: string };
+
+function scheduledTasksRemovalMessage(projectIds: unknown, projects: readonly VisibleProject[]): string {
+    if (!Array.isArray(projectIds)) return SCHEDULED_TASKS_CONNECTION_REMOVAL_MESSAGE;
+
+    const blockingIds = new Set(projectIds.filter(id => typeof id === 'string'));
+    const names = projects
+        .filter(project => blockingIds.has(project.id) && project.name?.trim())
+        .map(project => `“${escape(project.name)}”`);
+    if (!names.length) {
+        if (!blockingIds.size) return SCHEDULED_TASKS_CONNECTION_REMOVAL_MESSAGE;
+        return 'Scheduled Tasks uses this Supabase connection. Check Scheduled Tasks settings in the affected projects, or ask a workspace admin for help.';
+    }
+
+    const list = new Intl.ListFormat('en').format(names);
+    const location = names.length === 1 ? `the Editor for ${list}` : `the Editors for ${list}`;
+    const otherProjects =
+        names.length < blockingIds.size ? ' Ask a workspace admin about the other affected projects.' : '';
+    return `Scheduled Tasks uses this Supabase connection. Open Scheduled Tasks settings in ${location} before removing it. Uninstall Scheduled Tasks, or use Reset unused setup if the connection cannot be restored and the setup was never activated.${otherProjects}`;
+}
 
 /**
  * The message for a call the server refused, whether the dashboard's `http` rejected it (`{ status, error }`) or
- * axios (`{ response: { data } }`): a missing permission is named in its kind; `fallback` for any other error.
+ * axios (`{ response: { data } }`). The dashboard can supply visible workspace projects to name the ones using
+ * Scheduled Tasks. Unrecognized errors use `fallback`.
  */
-export function accessErrorMessage(err: unknown, fallback = ''): string {
-    const failure = err as { error?: AccessRefusal; response?: { data?: AccessRefusal } } | null | undefined;
-    const refusal = failure?.response?.data || failure?.error;
-    if (refusal?.code === 'PERMISSION_DENIED') return permissionDeniedText(refusal);
-    return (refusal?.code && ACCESS_ERROR_MESSAGES[refusal.code]) || fallback;
+export function accessErrorMessage(err: unknown, fallback = '', projects?: readonly VisibleProject[]): string {
+    const refusal = readAccessRefusal(err);
+    const code = refusal?.code;
+    if (code === 'PERMISSION_DENIED') return permissionDeniedText(refusal);
+    if (code === 'CONNECTION_USED_BY_SCHEDULED_TASKS' && projects) {
+        return scheduledTasksRemovalMessage(refusal.projectIds, projects);
+    }
+    return typeof code === 'string' && Object.hasOwn(ACCESS_ERROR_MESSAGES, code)
+        ? ACCESS_ERROR_MESSAGES[code]
+        : fallback;
 }

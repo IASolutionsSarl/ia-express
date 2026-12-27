@@ -10,13 +10,6 @@ import {
     executeStreamingInvocation,
 } from './helpers/edgeFunction.js';
 
-const maskForLog = value => {
-    if (!value) return null;
-    const str = String(value);
-    if (str.length <= 8) return str;
-    return `${str.slice(0, 4)}...${str.slice(-4)}`;
-};
-
 export default {
     instance: null,
     channels: {},
@@ -33,90 +26,6 @@ export default {
         await this.load(runtimeProjectUrl, config.publicApiKey);
         this.subscribeTables(settings.publicData.realtimeTables || {});
     },
-
-    async fetchProjectInfo(configOverride = null) {
-        const config = configOverride || getCurrentSupabaseSettings('supabase');
-        const projectUrl = config?.projectUrl;
-        const accessToken = config?.accessToken;
-        if (!accessToken || !projectUrl) return;
-
-        const params = this.getBranchQueryParams(config);
-        const { data: schemaData } = await this.requestAPI({ method: 'GET', path: '/schema', params });
-        const { data: edgeData } = await this.requestAPI({ method: 'GET', path: '/edge', params });
-        this.projectInfo = schemaData?.data;
-        this.projectInfo.edge = edgeData?.data;
-        wwLib.$emit('wwTopBar:supabase:refresh');
-        return this.projectInfo;
-    },
-    getBranchQueryParams(config = getCurrentSupabaseSettings('supabase')) {
-        if (!config) return undefined;
-        const params = {};
-        if (config.branchSlug) params.branch = config.branchSlug;
-        if (config.baseProjectRef) params.baseProjectRef = config.baseProjectRef;
-        return Object.keys(params).length ? params : undefined;
-    },
-    async onSave(settings) {
-        await this.syncSettings(settings);
-
-        // Get config for current environment
-        const config = getCurrentSupabaseSettings('supabase');
-        if (!config.projectUrl) return;
-
-        const runtimeProjectUrl = resolveRuntimeProjectUrl(config);
-
-        if (config.accessToken && config.projectUrl) {
-            await this.install();
-            await this.fetchProjectInfo(config);
-        }
-
-        if (wwLib.wwPlugins.supabaseAuth) {
-            // supabaseAuth will call syncInstance
-            const authConfig = getCurrentSupabaseSettings('supabaseAuth');
-            const authRuntimeUrl = resolveRuntimeProjectUrl(authConfig);
-            await wwLib.wwPlugins.supabaseAuth.load(authRuntimeUrl, authConfig.publicApiKey, authConfig.privateApiKey);
-        } else {
-            await this.load(runtimeProjectUrl, config.publicApiKey);
-            this.subscribeTables(settings.publicData.realtimeTables || {});
-        }
-    },
-    async requestAPI({ method, path, data, params, signal }, retry = true) {
-        try {
-            // Get current environment and send it explicitly
-            const config = getCurrentSupabaseSettings('supabase');
-            const currentEnv = config.environment; // 'editor', 'staging', or 'production'
-
-            return await wwAxios({
-                method,
-                url: `${wwLib.wwApiRequests._getPluginsUrl()}/designs/${
-                    (wwLib.wwWebsiteData.info || {}).id
-                }/supabase${path}`,
-                data,
-                params: {
-                    ...params,
-                    wwEnv: currentEnv, // Send environment explicitly
-                },
-                signal, // Support AbortController signal
-            });
-        } catch (error) {
-            // Don't retry if request was aborted
-            if (error.name === 'AbortError' || error.code === 'ERR_CANCELED') {
-                throw error;
-            }
-
-            const isOauthToken = wwLib.wwPlugins.supabase.settings.privateData.accessToken?.startsWith('sbp_oauth');
-            if (retry && [401, 403].includes(error.response?.status) && isOauthToken) {
-                const { data } = await wwAxios.post(
-                    `${wwLib.wwApiRequests._getPluginsUrl()}/designs/${
-                        (wwLib.wwWebsiteData.info || {}).id
-                    }/supabase/refresh`
-                );
-                return await this.requestAPI({ method, path, data, params, signal }, false);
-            }
-            wwLib.wwNotification.open({ text: 'Error while requesting the supabase project.', color: 'red' });
-            throw error;
-        }
-    },
-    /* wwEditor:end */
     /*  Called by supabase auth plugin
      *  Allow supabase to use the supabase auth instance when available
      */
@@ -192,10 +101,11 @@ export default {
     async load(projectUrl, apiKey) {
         if (!projectUrl || !apiKey) return;
         try {
+            let options;
             this.instance =
                 wwLib.wwPlugins.supabaseAuth && wwLib.wwPlugins.supabaseAuth.publicInstance
                     ? wwLib.wwPlugins.supabaseAuth.publicInstance
-                    : createClient(projectUrl, apiKey);
+                    : createClient(projectUrl, apiKey, options);
 
             if (!this.instance) throw new Error('Invalid Supabase configuration.');
         } catch (err) {
@@ -658,7 +568,7 @@ export default {
         _channel.track(state);
     },
     performAutoSync(table, type, data) {
-        if (!data || this.settings.publicData.realtimeTables[table]) return;
+        if (!data || this.settings.publicData.realtimeTables?.[table]) return;
         if (typeof data === 'string') return; // csv case
         const rows = Array.isArray(data) ? data : [data];
         for (const row of rows) {
@@ -672,6 +582,7 @@ export default {
     types: {
         integer: 'number',
         string: 'query',
+        boolean: 'onoff',
     },
 };
 
@@ -692,7 +603,7 @@ const applyModifiers = (query, { select, order, limit, range, single, maybeSingl
             select.mode === 'minimal'
                 ? ''
                 : select.mode === 'guided'
-                  ? select?.fields.length
+                  ? select.fields?.length
                       ? select.fields.join(', ')
                       : '*'
                   : select?.fieldsAdvanced

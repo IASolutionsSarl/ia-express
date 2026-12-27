@@ -77,13 +77,51 @@ export {
 } from './values';
 export {
     STATIC_STYLE_RUNTIME,
+    STYLE_DEFAULT_LAYER,
     STYLE_LAYER_ORDER,
     STYLE_LAYOUT_OVERRIDE_LAYER,
     STYLE_LIBRARY_LAYER_ORDER,
+    STYLE_RUNTIME_DISPLAY_VISIBILITY,
     STYLE_RUNTIME_LAYER,
     STYLE_RULE_GROUP_LAYERS,
     STYLE_RULE_GROUPS,
+    STYLE_USER_LAYER,
+    STYLE_USER_OVER_LAYER,
 } from './types';
+export {
+    collectUsedClasses,
+    compileUserStylesheet,
+    DEFAULT_USER_CSS_LAYER,
+    DEFAULT_USER_CSS_LAYERS,
+    getSelectorRequiredClasses,
+    getUserCssRuleError,
+    getUserCssRuleLayer,
+    isUserCssLayerName,
+    isUserCssRuleUsed,
+    normalizeUserCssLayers,
+    resolveUserCssLayers,
+    sortUserCssRules,
+    walkCssStructure,
+} from './userStylesheet';
+export type {
+    UserCssLayer,
+    UserCssLayerZone,
+    UserCssRule,
+    UserStylesheet,
+    UserStylesheetDiagnostic,
+} from './userStylesheet';
+export {
+    dedentCss,
+    getCssContextBody,
+    getCssContextDeclarations,
+    listCssContexts,
+    normalizeCssPrelude,
+    parseCssBody,
+    setCssDeclaration,
+} from './cssBody';
+export type { CssBodyBlock, CssBodyDeclaration, CssBodyNode } from './cssBody';
+export { diffUserStylesheetText, formatUserStylesheetText, parseUserStylesheetText } from './userStylesheetText';
+export type { ParsedUserCssRule, UserStylesheetTextChanges } from './userStylesheetText';
 export type {
     CssStyleRecord,
     StyleBreakpointPropertyReader,

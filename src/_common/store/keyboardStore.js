@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { executeWorkflows } from '@/_common/helpers/data/workflows';
-
+ 
 export function createKeyboardEventStore() {
     const keyboardEventInfo = ref({
         keydown: { key: '', keyCode: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false },
@@ -16,7 +16,7 @@ export function createKeyboardEventStore() {
             altKey: event.altKey,
             metaKey: event.metaKey,
         };
-        executeWorkflows('keydown', { event: keyboardEventInfo.value.keydown });
+         executeWorkflows('keydown', { event: keyboardEventInfo.value.keydown });
     }
 
     function handleKeyUp(event) {
@@ -28,7 +28,7 @@ export function createKeyboardEventStore() {
             altKey: event.altKey,
             metaKey: event.metaKey,
         };
-        executeWorkflows('keyup', { event: keyboardEventInfo.value.keyup });
+         executeWorkflows('keyup', { event: keyboardEventInfo.value.keyup });
     }
 
     function start() {

@@ -42,7 +42,7 @@ describe('native selectors in the editor runtime', () => {
             'formula Project formula',
             'element Project element',
             'section Project section',
-            'library class Project class',
+            'library preset Project class',
             'workflow Project workflow',
             'collection Project collection',
             'formula Project formula',

@@ -1,5 +1,16 @@
 import { get } from 'lodash-es';
-import { computed, reactive, inject, provide, watch, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import {
+    computed,
+    reactive,
+    inject,
+    provide,
+    watch,
+    ref,
+    onMounted,
+    onBeforeUnmount,
+    onScopeDispose,
+    nextTick,
+} from 'vue';
 
 import { getComponentConfiguration, getDisplayValue } from '@/_common/helpers/component/component.js';
 import { STYLE_CONFIGURATION, STATE_CONFIGURATION } from '@/_common/helpers/configuration/configurationCommon.js';
@@ -15,7 +26,7 @@ import {
 import { lazySet } from '@/_common/helpers/reactivity.js';
 
 import { scheduleRuntimeLifecycle } from '@/_front/rendering/runtimeLifecycleScheduler';
-
+ 
 export function useComponentData({
     type,
     uid,
@@ -402,9 +413,12 @@ export function useLibraryComponentWorkflow({ baseUid, componentIdentifier, isRu
     }
     const librariesStore = wwLib.store.libraries;
 
-    function triggerEvent(name, event = {}, property) {
+    function triggerEvent(name, event = {}, property, { initial = false } = {}) {
         const workflows = Object.values(librariesStore.components[baseUid]?.inner?.workflows || {}).filter(
-            ({ trigger, triggerProperty }) => trigger === name && (!property || property === triggerProperty)
+            ({ trigger, triggerProperty, triggerOnMount }) =>
+                trigger === name &&
+                (!property || property === triggerProperty) &&
+                !(initial && !(triggerOnMount ?? name === '_wwOnPropertyChange'))
         );
         // Launch all workflows in parallel
         workflows.forEach(workflow => {
@@ -420,44 +434,67 @@ export function useLibraryComponentWorkflow({ baseUid, componentIdentifier, isRu
         });
     }
 
-    function executeLibraryComponentWorkflow(workflowId, parameters, { parentExecutionId } = {}) {
+    function executeLibraryComponentWorkflow(workflowId, parameters, options = {}) {
+        const { parentExecutionId } = options;
         const workflow = librariesStore.components[baseUid]?.inner?.workflows?.[workflowId];
         if (!workflow) {
             console.error(`Workflow with id ${workflowId} not found`);
             return;
         }
-        return executeWorkflow(workflow, {
+        const executionContext = {
+            type: LOG_TYPE[componentIdentifier.type],
+            uid: componentIdentifier.uid,
+            parentExecutionId,
+         };
+         return executeWorkflow(workflow, {
             context: { ...context, parameters },
             internal: true,
-            executionContext: {
-                type: LOG_TYPE[componentIdentifier.type],
-                uid: componentIdentifier.uid,
-                parentExecutionId,
-             },
+            executionContext,
         });
     }
 
-    let propertiesToWatch;
-     /* wwFront:start */
-    propertiesToWatch = [
-        ...new Set(
-            Object.values(librariesStore.components[baseUid]?.inner?.workflows || {})
-                .filter(({ trigger }) => trigger === '_wwOnPropertyChange')
-                .map(({ triggerProperty }) => triggerProperty)
-        ),
-    ];
-    /* wwFront:end */
+    // Property change keeps its legacy immediate behavior. Internal variable change only runs on
+    // creation when explicitly requested; deep watches also observe array/object mutations.
+    function watchTriggerProperties(trigger, getWatchedValue, watchOptions) {
+        const watchers = new Map();
+        onScopeDispose(() => {
+            for (const stop of watchers.values()) stop();
+            watchers.clear();
+        });
+        let propertiesToWatch;
+         /* wwFront:start */
+        propertiesToWatch = [
+            ...new Set(
+                Object.values(librariesStore.components[baseUid]?.inner?.workflows || {})
+                    .filter(workflow => workflow.trigger === trigger && workflow.triggerProperty)
+                    .map(({ triggerProperty }) => triggerProperty)
+            ),
+        ];
+        /* wwFront:end */
 
-             for (const property of propertiesToWatch) {
-                 const unwatch = watch(
-                    () => context?.component?.props?.[property],
-                    (newValue, oldValue) => {
-                        triggerEvent('_wwOnPropertyChange', { newValue, oldValue }, property);
-                    },
-                    { immediate: true }
-                );
-             }
- 
+                 for (const property of propertiesToWatch) {
+                    if (watchers.has(property)) continue;
+                    let initial = true;
+                    const unwatch = watch(
+                        () => getWatchedValue(property),
+                        (newValue, oldValue) => {
+                            triggerEvent(trigger, { newValue, oldValue }, property, { initial });
+                            initial = false;
+                        },
+                        watchOptions
+                    );
+                    watchers.set(property, unwatch);
+                }
+     }
+
+    watchTriggerProperties('_wwOnPropertyChange', property => context?.component?.props?.[property], {
+        immediate: true,
+    });
+    watchTriggerProperties('_wwOnVariableChange', property => context?.component?.variables?.[property], {
+        immediate: true,
+        deep: true,
+    });
+
     return { triggerLibraryComponentEvent: triggerEvent, executeLibraryComponentWorkflow };
 }
 

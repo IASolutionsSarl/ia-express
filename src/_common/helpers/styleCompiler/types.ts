@@ -57,6 +57,20 @@ export const STYLE_CORE_LAYER = 'ww-style-core';
 export const STYLE_COMPONENT_LAYER = 'ww-style-component';
 export const STYLE_LAYOUT_OVERRIDE_LAYER = 'ww-style-layout-override';
 export const STYLE_RUNTIME_LAYER = 'ww-style-runtime';
+/**
+ * Gate of a display bound to a formula: the runtime sets it where the formula applies and protects `display` with it
+ * (`styleCompilerRuntimeStyleSheet.ts`); the compiler releases it on the breakpoints that have their own fixed display.
+ */
+export const STYLE_RUNTIME_DISPLAY_VISIBILITY = '--ww-runtime-display-visibility';
+/**
+ * Component default values shared through atomic classes: below the user CSS rules, so a class can restyle a
+ * component's defaults while the values set on an element still win.
+ */
+export const STYLE_DEFAULT_LAYER = 'ww-style-default';
+/** User CSS rules below the element styles (`userStylesheet.ts`). */
+export const STYLE_USER_LAYER = 'ww-style-user';
+/** User CSS rules of the layers placed above the element styles. */
+export const STYLE_USER_OVER_LAYER = 'ww-style-user-over';
 
 export const STYLE_RULE_GROUPS = ['library', 'section', 'element'] as const;
 
@@ -79,10 +93,13 @@ export const STYLE_LAYER_ORDER = [
     STYLE_RESET_LAYER,
     STYLE_COMPONENT_LAYER,
     STYLE_CORE_LAYER,
+    STYLE_DEFAULT_LAYER,
+    STYLE_USER_LAYER,
     STYLE_RULE_GROUP_LAYERS.library,
     STYLE_RULE_GROUP_LAYERS.section,
     STYLE_RULE_GROUP_LAYERS.element,
     STYLE_LAYOUT_OVERRIDE_LAYER,
+    STYLE_USER_OVER_LAYER,
     STYLE_RUNTIME_LAYER,
 ] as const;
 
@@ -294,6 +311,7 @@ export type StyleCssValueNormalizer =
           /** Normalizes legacy raw image paths into a CSS `<image>` value. */
           type: 'background-image';
           assetBaseUrl?: string;
+          copiedAssetBaseUrl?: string;
           fallbackValue?: unknown;
       };
 
@@ -328,11 +346,13 @@ export type StyleCompilerInput<TResult = unknown> = {
      * preserve document-relative asset resolution.
      */
     assetBaseUrl?: string;
+    /** Optional base for local images/files carrying the publisher's cache version. */
+    copiedAssetBaseUrl?: string;
     /**
      * Optional so static one-shot compilation is the default behavior.
      */
     runtime?: StyleRuntime;
-    /**
+     /**
      * Static mode emits build-time CSS. Runtime mode registers dynamic variable metadata without
      * emitting generated static rules. Editor mode emits runtime CSS plus editor-only forced-state
      * selectors for side-panel state preview.
@@ -540,7 +560,7 @@ export type StyleStateReader = {
  * Reader for one breakpoint inside one state.
  */
 export type StyleBreakpointPropertyReader = {
-    property(name: string): unknown;
+     property(name: string): unknown;
     /**
      * Returns the whole Custom CSS value for this exact slot.
      *

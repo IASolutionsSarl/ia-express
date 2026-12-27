@@ -88,7 +88,8 @@ describe('stylesheet CORS preference', () => {
         }
     );
 
-    it('applies attributes and independent fallback to both editor documents, emitting once for the canvas', async () => {
+    it('loads the stylesheet into the canvas document only, with CORS fallback, emitting once', async () => {
+        // Project fonts and icons are page styles: they load in the canvas, never in the editor window.
         const front = document(),
             manager = document();
         const emit = vi.fn();
@@ -103,19 +104,20 @@ describe('stylesheet CORS preference', () => {
             { media: 'screen' },
             { editor: true, preferCors: true }
         );
-        expect(front.querySelector('link')!.crossOrigin).toBe('anonymous');
-        expect(manager.querySelector('link')!.crossOrigin).toBe('anonymous');
-        expect(manager.querySelector('link')!.media).toBe('screen');
-        settle(manager.querySelector('link')!, 'error');
-        expect(manager.querySelector('link')!.hasAttribute('crossorigin')).toBe(false);
-        settle(manager.querySelector('link')!, 'load');
+        const link = front.querySelector('link')!;
+        expect(link.crossOrigin).toBe('anonymous');
+        expect(link.media).toBe('screen');
+        expect(manager.querySelector('link')).toBeNull();
+        settle(link, 'error');
+        const retry = front.querySelector('link')!;
+        expect(retry.hasAttribute('crossorigin')).toBe(false);
         expect(emit).not.toHaveBeenCalled();
-        settle(front.querySelector('link')!, 'load');
+        settle(retry, 'load');
         await pending;
         expect(emit).toHaveBeenCalledExactlyOnceWith('wwUtils:newStyle-shared-id');
         await wwApp.addStyleSheetToHead('https://cdn.example/font.css', {}, { editor: true, preferCors: true });
         expect(front.querySelectorAll('link')).toHaveLength(1);
-        expect(manager.querySelectorAll('link')).toHaveLength(1);
+        expect(manager.querySelectorAll('link')).toHaveLength(0);
         expect(emit).toHaveBeenCalledTimes(1);
     });
 });

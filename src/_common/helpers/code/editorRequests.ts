@@ -19,6 +19,13 @@ function sanitizeHeaders(headers: RequestHeaders = {}) {
     return sanitizedHeaders;
 }
 
+export function projectWorkflowHeaders(headers?: RequestHeaders): Record<string, string> {
+    if (!headers || !Object.keys(headers).length) return {};
+    const value = encodeURIComponent(JSON.stringify(sanitizeHeaders(headers)));
+    if (value.length > 8192) throw new Error('The workflow request headers exceed the preview limit.');
+    return { 'X-Canvas-Workflow-Headers': value };
+}
+
 export function buildEditorRequestHeaders({
     isTest = false,
     headers = {},
@@ -90,7 +97,7 @@ function getLateResponseBody(response: LateResponse) {
     return response.body;
 }
 
-function unwrapLateResponse<T>(value: T | LateResponse): T {
+export function unwrapLateResponse<T>(value: T | LateResponse): T {
     if (!isLateResponse(value)) return value as T;
 
     const status = value.status || 200;
@@ -118,25 +125,25 @@ export async function requestWithOptionalSSE<T = unknown>({
     url,
     requestOptions = {},
     stream = false,
+    send = wwServerClient,
 }: {
     url: string;
     requestOptions?: WwServerRequestOptions<T>;
     stream?: boolean;
+    send?: typeof wwServerClient;
 }): Promise<T | ReadableStream<Uint8Array> | null> {
-    const existingHookOptions = requestOptions.hookOptions;
     const existingOnResponse = requestOptions.onResponse;
 
-    const hookOptions = stream ? { ...existingHookOptions, cloneResponse: true } : existingHookOptions;
-
     return await new Promise((resolve, reject) => {
-        wwServerClient<T>(url, {
+        send<T>(url, {
             ...requestOptions,
-            ...(hookOptions ? { hookOptions } : {}),
             onResponse: async (context: ResponseContext) => {
                 const contentType = context.response.headers.get('content-type');
                 const isSSE = contentType?.includes('text/event-stream');
-                if (isSSE && stream) {
-                    resolve(context.response?.body);
+                if (isSSE && stream && context.response.ok) {
+                    // Clone only the successful stream. Better Fetch's cloneResponse option also
+                    // clones consumed bodies in onError, masking the workflow status and data.
+                    resolve(context.response.clone().body);
                     return null;
                 }
 

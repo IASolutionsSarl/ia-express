@@ -3,6 +3,7 @@ import {
     STYLE_LIBRARY_LAYER_ORDER,
     STYLE_RULE_GROUP_LAYERS,
     STYLE_RULE_GROUPS,
+    STYLE_RUNTIME_DISPLAY_VISIBILITY,
     STYLE_RUNTIME_LAYER,
     splitLegacyCssPriority,
     type StyleDeclarationPriority,
@@ -16,10 +17,18 @@ import { escapeCssString, formatMediaQuery } from '@/_common/helpers/styleCompil
 import { splitCssSelectorList } from '@/_common/helpers/styleCompiler/selectors';
 import { WW_COMPONENT_ID_ATTRIBUTE } from './componentIds';
 
+// Resolve the visibility gate with the normal native cascade before protecting it from layout classes. The
+// compiler releases it on the breakpoints that have their own fixed display (createDisplayVisibilityReleaseDeclarations).
+const DISPLAY_VISIBILITY = STYLE_RUNTIME_DISPLAY_VISIBILITY;
+const PROTECTED_DISPLAY = `var(${DISPLAY_VISIBILITY}, revert-layer)`;
+
 type RuntimeStyleSheetState = {
     sheet: CSSStyleSheet;
     runtimeLayer: CSSGroupingRule | null;
     groupLayers: Map<StyleRuleGroup, CSSGroupingRule>;
+    visibilityLayer: CSSGroupingRule | null;
+    visibilityMediaLayers: Map<string, CSSGroupingRule>;
+    visibilityRules: Map<string, RuntimeStyleRuleState>;
     libraryLayers: Map<StyleLibraryLayer, CSSGroupingRule>;
     hasLibraryLayerOrder: boolean;
     mediaLayers: Map<string, CSSGroupingRule>;
@@ -31,6 +40,8 @@ type RuntimeStyleSheetState = {
     clearMediaLayers: Map<string, CSSGroupingRule>;
     clearStyleRules: Map<string, RuntimeStyleRuleState>;
     failedClearRules: Set<string>;
+    /** false where `var()` does not take `revert-layer` as its fallback: bound displays are not guarded there */
+    protectsVisibility: boolean;
 };
 
 type RuntimeStyleRuleState = {
@@ -101,9 +112,22 @@ export function setStyleCompilerRuntimeVariable({
     );
     const property = declaration.priority ? variable.cssProperty : variable.name;
     setRuntimeDeclaration(ruleState, property, registrationKey, declaration.value, declaration.priority);
+    // v-show is stored as bound display. Keep hidden elements hidden above user layout
+    // classes, but release display to the normal cascade when the binding shows them.
+    const stopVisibility =
+        variable.cssProperty === 'display' && !declaration.priority
+            ? registerRuntimeVisibility(
+                  state,
+                  variable,
+                  selector,
+                  registrationKey,
+                  declaration.value.trim().toLowerCase() === 'none' ? 'none' : 'initial'
+              )
+            : () => {};
 
     return () => {
         removeRuntimeDeclaration(state.styleRules, ruleState, property, registrationKey);
+        stopVisibility();
     };
 }
 
@@ -152,9 +176,14 @@ export function setStyleCompilerRuntimeVariableClear({
 
     const registrationKey = createStyleCompilerRuntimeVariableRegistrationKey(componentId, variable);
     setRuntimeDeclaration(ruleState, variable.name, registrationKey, 'revert-layer');
+    const stopVisibility =
+        variable.cssProperty === 'display'
+            ? registerRuntimeVisibility(state, variable, selector, registrationKey, 'initial')
+            : () => {};
 
     return () => {
         removeRuntimeDeclaration(state.styleRules, ruleState, variable.name, registrationKey);
+        stopVisibility();
     };
 }
 
@@ -181,10 +210,86 @@ export function setStyleCompilerRuntimeClear({
 
     const registrationKey = createStyleCompilerRuntimeVariableRegistrationKey(componentId, variable);
     setRuntimeDeclaration(ruleState, variable.cssProperty, registrationKey, 'revert-layer');
+    const stopVisibility =
+        variable.cssProperty === 'display'
+            ? registerRuntimeVisibility(state, variable, selector, registrationKey, 'initial')
+            : () => {};
 
     return () => {
         removeRuntimeDeclaration(state.clearStyleRules, ruleState, variable.cssProperty, registrationKey);
+        stopVisibility();
     };
+}
+
+/** Resolve visibility in normal native layers; explicit important CSS keeps its original priority. */
+function registerRuntimeVisibility(
+    state: RuntimeStyleSheetState,
+    variable: StyleDynamicVariable,
+    selector: string,
+    registrationKey: string,
+    value: string
+): StyleScopeStop {
+    // Without the guard, a bound display stays in its own layer, as before the guard: a layout class written with
+    // `display` can still show an element its formula hides. That beats every shown element becoming inline.
+    if (!state.protectsVisibility) return () => {};
+    const nativeRule = ensureRuntimeStyleRule(state, variable, selector);
+    const protection = ensureRuntimeVisibilityRule(state, variable, selector);
+    if (!nativeRule || !protection) return () => {};
+    setRuntimeDeclaration(nativeRule, DISPLAY_VISIBILITY, registrationKey, value);
+    setRuntimeDeclaration(protection, 'display', registrationKey, PROTECTED_DISPLAY, 'important');
+    return () => {
+        removeRuntimeDeclaration(state.styleRules, nativeRule, DISPLAY_VISIBILITY, registrationKey);
+        removeRuntimeDeclaration(state.visibilityRules, protection, 'display', registrationKey);
+    };
+}
+
+function ensureRuntimeVisibilityRule(state: RuntimeStyleSheetState, variable: StyleDynamicVariable, selector: string) {
+    // Last sublayer: its important guard beats normal layout, while any explicitly important
+    // native declaration in library/section/element still wins, including CSS-wide keywords.
+    ensureRuntimeGroupLayers(state);
+    const runtime = ensureRuntimeLayer(state);
+    if (!runtime) return null;
+    const media = STYLE_BREAKPOINTS.find(b => b.name === variable.breakpoint)?.mediaQuery;
+    const key = createRuntimeStyleRuleKey(variable.group, getRuntimeLibraryLayer(variable), media || '', selector);
+    const cached = state.visibilityRules.get(key);
+    if (cached) return cached;
+    try {
+        if (!state.visibilityLayer) {
+            const index = runtime.cssRules.length;
+            runtime.insertRule('@layer visibility {}', index);
+            const layer = runtime.cssRules[index];
+            if (!isCssGroupingRule(layer)) return null;
+            state.visibilityLayer = layer;
+        }
+        let parent = state.visibilityLayer;
+        if (media) {
+            let layer = state.visibilityMediaLayers.get(media);
+            if (!layer) {
+                const index = parent.cssRules.length;
+                parent.insertRule(`@media ${formatMediaQuery(media)} {}`, index);
+                const inserted = parent.cssRules[index];
+                if (!isCssGroupingRule(inserted)) return null;
+                layer = inserted;
+                state.visibilityMediaLayers.set(media, layer);
+            }
+            parent = layer;
+        }
+        const index = parent.cssRules.length;
+        parent.insertRule(`${selector} {}`, index);
+        const rule = parent.cssRules[index];
+        if (!rule || !('style' in rule)) return null;
+        const result: RuntimeStyleRuleState = {
+            key,
+            parent,
+            rule: rule as CSSStyleRule,
+            declarationsByProperty: new Map(),
+        };
+        state.visibilityRules.set(key, result);
+        return result;
+    } catch (error) {
+        wwLib.wwLog.warn('[style-compiler] failed to protect runtime visibility', { selector, error });
+        return null;
+    }
 }
 
 function isStyleDynamicKeyframesVariable(variable: StyleDynamicVariable): variable is StyleDynamicKeyframesVariable {
@@ -252,6 +357,9 @@ function getRuntimeStyleSheetState(doc: Document) {
         sheet,
         runtimeLayer: null,
         groupLayers: new Map(),
+        visibilityLayer: null,
+        visibilityMediaLayers: new Map(),
+        visibilityRules: new Map(),
         libraryLayers: new Map(),
         hasLibraryLayerOrder: false,
         mediaLayers: new Map(),
@@ -263,9 +371,33 @@ function getRuntimeStyleSheetState(doc: Document) {
         clearMediaLayers: new Map(),
         clearStyleRules: new Map(),
         failedClearRules: new Set(),
+        protectsVisibility: acceptsKeywordFallback(doc),
     } satisfies RuntimeStyleSheetState;
     runtimeStyleSheetsByDocument.set(doc, state);
     return state;
+}
+
+/**
+ * Whether the engine reads a CSS-wide keyword given as the fallback of `var()` (`var(--unset, revert-layer)`), which
+ * the visibility guard needs. WebKit did not until at least Safari 17 (https://bugs.webkit.org/show_bug.cgi?id=241475,
+ * https://bugs.webkit.org/show_bug.cgi?id=275629): the declaration was invalid at computed-value time, so every element
+ * a formula shows took `display: inline !important`. A `div` with that display reverts to the browser's `block` where
+ * it is read, and is `inline` (the initial value) where it is not. An engine that cannot be asked is trusted.
+ */
+function acceptsKeywordFallback(doc: Document) {
+    const view = doc.defaultView;
+    const root = doc.body || doc.documentElement;
+    if (!view?.getComputedStyle || !root) return true;
+    const probe = doc.createElement('div');
+    probe.style.setProperty('display', 'var(--ww-runtime-keyword-fallback-probe, revert-layer)');
+    root.appendChild(probe);
+    try {
+        return view.getComputedStyle(probe)?.display !== 'inline';
+    } catch {
+        return true;
+    } finally {
+        probe.remove();
+    }
 }
 
 function ensureRuntimeClearStyleRule(state: RuntimeStyleSheetState, variable: StyleDynamicVariable, selector: string) {

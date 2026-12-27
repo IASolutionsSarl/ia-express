@@ -101,14 +101,12 @@
     },
     {
       "name": "initValueSingle",
-      "wewebName": "value",
       "description": "The initial selected value for single select mode. The format should match the mappingValue logic. For example, if mappingValue targets an id, initValueSingle should be an id.",
       "type": "any",
       "defaultValue": null
     },
     {
       "name": "initValueMulti",
-      "wewebName": "value",
       "description": "The initial selected values for multiple select mode. An array of values. The format should match the mappingValue logic. For example, if mappingValue targets an id, initValueMulti should be an array of ids.",
       "type": "array",
       "defaultValue": [],
@@ -291,6 +289,18 @@
       "type": "boolean",
       "defaultValue": true,
       "responsive": true
+    },
+    {
+      "name": "ariaLabel",
+      "description": "Accessible name of the focusable combobox in the current page language. Set a short label when there is no visible label. Empty leaves the attribute unset.",
+      "type": "string",
+      "defaultValue": ""
+    },
+    {
+      "name": "ariaLabelledBy",
+      "description": "HTML ID of the visible label that names the focusable combobox. The referenced label takes precedence over ariaLabel.",
+      "type": "string",
+      "defaultValue": ""
     },
     {
       "name": "fieldName",

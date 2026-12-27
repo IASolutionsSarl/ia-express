@@ -1,5 +1,5 @@
 import type { LibrariesStateRefs } from './state';
-import type { LibraryItem, LibraryComponent } from '../entities';
+import type { LibraryItem, LibraryComponent, CssRule, CssLayer } from '../entities';
 import type { LibrariesState } from './state';
 
  
@@ -30,6 +30,10 @@ export function useLibrariesWriters({ stateRefs }: { stateRefs: LibrariesStateRe
         setClass(classItem: LibraryItem): void {
             stateRefs.classes.value[classItem.id] = classItem;
         },
+ 
+        /*=============================================m_ÔÔ_m=============================================\
+        CSS rules
+    \================================================================================================*/
  
         /*=============================================m_ÔÔ_m=============================================\
         Components

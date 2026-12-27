@@ -202,7 +202,7 @@ export default {
     watch: {
      },
      methods: {
-        getItemStyle(index) {
+         getItemStyle(index) {
             return createLayoutItemStyle({
                 index,
                 length: this.restrictedLength,

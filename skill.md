@@ -402,33 +402,13 @@ Without this addition, the integration exists in its own folder but is **not** p
 
 ### Lambda-back registration (shared by back actions, triggers and table views)
 
-On the back, an integration is a folder `server/src/integrations/<name>/` whose files register their handlers into a global registry (`registry.ts` — **DO NOT MODIFY**) via three globals: `registerAction` (4.1), `registerHook` (4.2) and `registerTableView` (4.3).
+Before implementing any backend action, hook, table view or HTTP capability, read `<weweb-lambda-back-publisher>/server/src/integrations/README.md`. This is the authoritative contract for discovery, invocation ownership and lazy loading.
 
-The registry also exposes three Hono apps for mounting **HTTP routes**, differing by **context**:
-- `global.public` — unauthenticated, served everywhere. **The one a normal integration needs** (webhooks, provider OAuth callbacks…). Used by `stripe`, `notion`.
-- `global.editor` — editor context only, **not served on the published app** (also auto-resolves a `connection` passed in the request body). For editor-side management endpoints — used by `weweb-auth`.
-- `global.app` — served on the published app. Rare: only for an integration exposing a runtime endpoint on the published app (today just `weweb-auth`'s `/auth/*`). Not needed by a typical integration.
+An integration owns implementation modules under `server/src/integrations/<name>/`. Export explicit `actions`, `hooks`, `tableViews` or `storageDrivers` maps from those modules. Keep SDK imports and client construction in implementation code; the generated `definition.ts` describes capabilities through literal dynamic imports.
 
-Register them from a `<name>.routes.ts` wired in the barrel — e.g. `global.public.post(path, handler)` for a webhook (see §4.2).
+After changing exports, run `npm run integrations:generate` and `npm run integrations:check` from the server directory, then run affected tests. The generator updates the provider definitions, folder barrels and root catalog. Saved capability IDs stay stable. Editors retain the complete lightweight catalog, while published and standalone builds select their providers from project data.
 
-**A back file only runs if it is imported** — two levels, both required:
-
-1. `<name>/index.ts` — barrel importing each file of the integration:
-
-    ```typescript
-    // e.g. hello/index.ts
-    import './hello.actions.ts';
-    // import './hello.tableView.ts'; // only if it has one (4.3)
-    // import './hello.hooks.ts';     // only if it has one (4.2)
-    ```
-
-2. `server/src/integrations/index.ts` — import the folder (one line, alphabetical):
-
-    ```typescript
-    import './hello/index.ts';
-    ```
-
-Miss either level and the handler silently never registers — no error, "nothing happens". This is the lambda-back equivalent of the editor's `_manager/integrations/index.ts` step.
+For HTTP capabilities, inspect `weweb-auth`'s exported `http` descriptors (`audience: 'app'` or `'editor'`) and the public webhook handlers in `stripe`/`telegram`. Preserve signature verification and fresh editor configuration. A new webhook provider also needs its required startup fields in the generator's webhook metadata before generation.
 
 > The snippets below use the fictional **Hello** integration from Step 2 (calling an imaginary "Greetings Cloud" API), for the same reason: never model new code on the excluded/legacy folders. For a real, current reference, `ai-gateway` is the one to open.
 
@@ -436,28 +416,30 @@ Miss either level and the handler silently never registers — no error, "nothin
 
 **If the integration has no actions** (e.g. it only exposes core functions, or simple config/auth), skip directly to Step 6 (sync).
 
-Per the preamble, front actions live in `_front/integrations/`, back actions in `server/src/integrations/` — a fullstack action needs both. On the back, an action registers a handler in `<name>/<name>.actions.ts` with `registerAction`:
+Per the preamble, front actions live in `_front/integrations/`, back actions in `server/src/integrations/` — a fullstack action needs both. On the back, export an `actions` map from `<name>/<name>.actions.ts`:
 
 ```typescript
 // hello/hello.actions.ts
-global.registerAction('hello/messages-send', async ({ args }: ActionParams, context: ActionContext) => {
-    // args    = the user-provided action parameters
-    // context = { connection?: credentials of the installed connection, honoContext }
-    const response = await fetch('https://api.greetings.example.com/v1/messages', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${context.connection?.apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: args.to, message: args.message }),
-    });
-    const data = await response.json();
+export const actions = Object.freeze({
+    'hello/messages-send': async ({ args }: ActionParams, context: ActionContext) => {
+        // args    = the user-provided action parameters
+        // context = { connection?: credentials of the installed connection, honoContext }
+        const response = await fetch('https://api.greetings.example.com/v1/messages', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${context.connection?.apiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: args.to, message: args.message }),
+        });
+        const data = await response.json();
 
-    if (!response.ok) throw data; // with an SDK, let its errors propagate instead (e.g. `if (error) throw error;`)
-    return data;
+        if (!response.ok) throw data; // with an SDK, let its errors propagate instead (e.g. `if (error) throw error;`)
+        return data;
+    },
 });
 ```
 
-- **Action id**: `'<name>/<resource>-<action>'` (e.g. `hello/messages-send`). Must be globally unique — `registerAction` throws on a duplicate.
+- **Action id**: `'<name>/<resource>-<action>'` (e.g. `hello/messages-send`). Must be globally unique — runtime catalog creation rejects duplicates.
 - **Credentials**: always via `context.connection?.<prop>` (optional chaining), prop names matching what the connection stores. Prefer the provider SDK over raw `fetch` when one exists.
-- Wire the file through the barrel + registry (see [Lambda-back registration](#lambda-back-registration-shared-by-back-actions-triggers-and-table-views) above). Split into several `<resource>.<name>.actions.ts` files for large integrations.
+- Regenerate and check the capability catalog (see [Lambda-back registration](#lambda-back-registration-shared-by-back-actions-triggers-and-table-views) above). Split into several `<resource>.<name>.actions.ts` files for large integrations.
 
 ### 4.2 - Code the Event Triggers
 
@@ -494,7 +476,7 @@ triggers: [
 
     The builder attaches logic by creating an **app-level workflow** — the trigger appears in the picker alongside "On app load", etc.
 
-- **Back (`types` includes `'back'`)** — from the back integration code (`<weweb-lambda-back-publisher>/server/src/integrations/<name>/`): inside an action, a `registerHook` handler, or the integration's own webhook route:
+- **Back (`types` includes `'back'`)** — from the back integration code (`<weweb-lambda-back-publisher>/server/src/integrations/<name>/`): inside an action, an exported platform hook handler, or the integration's own webhook route:
 
     ```typescript
     import triggerCore from '../../core/trigger.core.js';
@@ -505,34 +487,31 @@ triggers: [
 
 **Actions can advertise the triggers they may fire.** An action definition can carry its own `triggers` array (or a function returning one) — each `{ value: '<name>/<value>', type, label, placeholder, required }` references a trigger the action is likely to fire, so the editor surfaces it next to the action and prompts the builder to handle it. Set `required: true` for a trigger the action expects to be handled.
 
-**Back infra hooks.** `registerHook(hookType, 'integration:<name>', handler)` attaches code to an *existing* platform hook point (e.g. `auth-refresh`), fired via `hooksCore.execute`. Hooks are fixed infra (you can't add new ones) and are just one possible firing site — hook names and trigger names are unrelated, and a handler may fire zero, one or several triggers. A trigger declared but never fired shows in the UI and runs nothing.
+**Back infra hooks.** Export a `hooks` map keyed by `'<hookType>/integration:<name>'`, such as `'auth-refresh/integration:hello'`. The platform invokes it through `hooksCore.execute`. These are existing platform hook points, distinct from user-facing event triggers. Keep authentication hooks awaited and preserve their rejection behavior.
 
-**Webhook-driven back triggers.** More often a back trigger fires from the integration's **own public webhook route** (no hook involved). Add `<name>/<name>.routes.ts` (imported in the folder barrel) that registers on `global.public` (public = no auth, so the webhook is reachable), finds its connection(s) in `connections.json`, reads webhook secrets from `process.env[config.<key>.__envVariableKey]`, validates the signature, then fires:
+**Webhook-driven back triggers.** Export a `webhooks` map from `<name>/<name>.routes.ts`, keyed by the supported HTTP method. Add the required startup configuration fields to the catalog generator, then regenerate. The router owns connection/path discovery; the implementation validates the provider signature against the current request configuration and fires the typed trigger.
 
 ```typescript
 // hello/hello.routes.ts
 import triggerCore from '../../core/trigger.core.js';
-import CONNECTIONS from '../../data/connections.json' with { type: 'json' };
+import { getWebhookConfig } from '../../services/webhook.service.ts';
 
-for (const connection of Object.values(CONNECTIONS).filter((c: any) => c.integration === 'hello')) {
-    if (process.env[connection.config?.webhookEnabled?.__envVariableKey] !== 'TRUE') continue;
-    const path = process.env[connection.config?.webhookPath?.__envVariableKey];
-    const secret = process.env[connection.config?.webhookSecretKey?.__envVariableKey];
-    if (!path || !secret) continue;
-
-    global.public.post(path, async c => {
+export const webhooks = Object.freeze({
+    POST: async (c, connection, startupConfig) => {
+        const { webhookSecretKey } = getWebhookConfig(connection, startupConfig) || {};
+        if (!webhookSecretKey) return;
         const body = await c.req.text();
-        if (!verifySignature(body, c.req.header('x-hello-signature'), secret)) return c.json({}, 400);
+        if (!verifySignature(body, c.req.header('x-hello-signature'), webhookSecretKey)) return c.json({}, 400);
         const event = JSON.parse(body);
         await triggerCore.execute(`hello/${event.type}`, event.data, {
             socketId: c.req.header('ww-socket-id'), editorUserId: c.req.header('ww-editor-user-id'), honoContext: c,
         });
         return c.json({}, 200);
-    });
-}
+    },
+});
 ```
 
-(The `webhookEnabled` / `webhookPath` / `webhookSecretKey` config keys are declared in the connection component, §Step 2.) Only real reference: `stripe/stripe.routes.ts`.
+Implement `verifySignature` using the provider's actual signing contract. The `webhookEnabled`, `webhookPath` and secret config fields belong to the connection component (§Step 2). Use the current `stripe/stripe.routes.ts` for a concrete implementation. Paths are chosen at startup; credential rotation and disabling/moving a route use the current editor snapshot.
 
 > **Ship this route vs. let the user wire a public workflow?** Shipping the integration route is what turns a raw webhook into a **typed, signature-verified, reusable event trigger** every app gets for free (discoverable in the trigger picker, secret validated against the connection). It's the integration experience. The alternative — the builder creates a generic public/API workflow, copies its URL into the provider — needs no integration code but gives no typed trigger, no signature handling, and must be redone per app. Build the route when the event is a first-class feature of the integration; skip it (leave the generic workflow) for a one-off.
 
@@ -542,22 +521,24 @@ A **table view** exposes the integration's data as a paginated table for table c
 
 **1. Editor side — declare `table`** on the integration object (shape = `integrationTableSchema` in `integration.type.ts`): `type` (`'fullstack'` / back / front), `fields` (column config, each with `aiMetadata`), `view` (`{ fields, metadata }`), and `pagination` (`{ limit, fallbackLimit, maxLimit, offset }`).
 
-**2. Back fetcher** (when `type` allows back) — create `<name>/<name>.tableView.ts` with a `registerTableView` handler, wired via the folder barrel:
+**2. Back fetcher** (when `type` allows back) — create `<name>/<name>.tableView.ts` with an exported `tableViews` map:
 
 ```typescript
 // hello/hello.tableView.ts
-global.registerTableView('hello', async (connection: ConnectionConfig, table: TableConfig, view: ViewConfig) => {
-    // connection = credentials ; table = resource/table config ; view = pagination/filters/sort
-    const url = `https://api.greetings.example.com/v1/${table.resource}?limit=${view.limit || 50}&cursor=${view.offset || ''}`;
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${connection?.apiKey}` } });
-    const data = await response.json();
+export const tableViews = Object.freeze({
+    hello: async (connection: ConnectionConfig, table: TableConfig, view: ViewConfig) => {
+        // connection = credentials ; table = resource/table config ; view = pagination/filters/sort
+        const url = `https://api.greetings.example.com/v1/${table.resource}?limit=${view.limit || 50}&cursor=${view.offset || ''}`;
+        const response = await fetch(url, { headers: { Authorization: `Bearer ${connection?.apiKey}` } });
+        const data = await response.json();
 
-    if (!response.ok) throw data;
-    return { data: data.items, metadata: { offset: data.next_cursor || null } };
+        if (!response.ok) throw data;
+        return { data: data.items, metadata: { offset: data.next_cursor || null } };
+    },
 });
 ```
 
-`registerTableView('<name>', handler)` — one per integration; wire the file through the barrel (`import './<name>.tableView.ts';`).
+Use the saved integration ID as the map key and keep one table-view handler per integration. Regenerate the capability catalog after editing it.
 
 **3. Front fetcher** (when `type` allows front) — add a `loadView` handler to the front integration code (`<weweb-editor>/src/_front/integrations/<name>/<name>.front.ts`), which queries the service directly from the browser and returns the **same shape**:
 
@@ -603,7 +584,9 @@ Core functions are dev-time utilities the editor and the AI call to configure ac
     ```js
     app.route('/v2/projects/:projectId/integrations/<name>/<resource>')
         .post(
-            verifyServiceOrFallback(newMdlw.usersMdlw.ensureAccess, newMdlw.designsMdlw.ensureAccess),
+            // ['weweb-ai'] lists the services allowed to call the route (the AI configures actions through it);
+            // weweb-back refuses to start on a verifyServiceOrFallback route without that list.
+            verifyServiceOrFallback(['weweb-ai'], newMdlw.usersMdlw.ensureAccess, newMdlw.designsMdlw.ensureAccess),
             integrationsMdwl.ensureConnection,     // reads req.body.connectionId → sets req.connection
             <name>Ctrl.getResource,
         );
@@ -647,8 +630,8 @@ After the extraction, **restart weweb-ai**: it may crash following the extractio
 4. Features are declared in the editor; execution code goes where it runs:
      - actions: front (_front/integrations) and/or back (server/src/integrations)
      - events:  declare `triggers` + fire '<name>/<value>' (front executeWorkflows / back triggerCore.execute)
-     - tables:  declare `table` + a fetcher per supported side (back registerTableView / front loadView)
-     - back:    wire each file via <name>/index.ts AND register the folder in server/src/integrations/index.ts
+     - tables:  declare `table` + a fetcher per supported side (back tableViews export / front loadView)
+     - back:    export capability maps, then run integrations:generate and integrations:check in the server
 5. [if core functions] Add controller + route in weweb-back/integrations/<name>/ (register in integrations/index.js)
 6. npm run extract-integrations <path>/weweb-ai/src/core/data/integrations/files
 7. Restart weweb-ai

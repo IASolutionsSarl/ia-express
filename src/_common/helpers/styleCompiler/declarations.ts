@@ -1,4 +1,5 @@
 import { getCompiledBackgroundDeclarations, getCompiledBackgroundShorthand } from './background';
+import { getBackgroundImageAssetBaseUrl } from './valueNormalization';
 import { rewriteAnimationKeyframes } from './keyframes';
 import {
     createAuthoredStyleDeclaration,
@@ -13,6 +14,8 @@ import {
     type StyleDeclarationResolver,
 } from './declaration';
 import { createLayoutDeclarations } from './layoutDeclarations';
+import { getStyleBreakpointRangeMediaQuery, STYLE_BREAKPOINTS } from './breakpoints';
+import { STYLE_RUNTIME_DISPLAY_VISIBILITY } from './types';
 import {
     DEFAULT_DISPLAY_VALUES,
     getAllowedDisplayValues,
@@ -150,6 +153,7 @@ const SECTION_ROOT_AUTO_ALIGN_VALUE = `var(${SECTION_ROOT_AUTO_ALIGN_PROPERTY}, 
 
 const declarationResolversBySurfaceKind = new Map<StyleSurface['kind'], StyleDeclarationResolver[]>();
 
+ 
 /**
  * Returns declaration resolvers for a rendered surface.
  *
@@ -219,6 +223,7 @@ function createElementDeclarationResolvers(): StyleDeclarationResolver[] {
         createLegacyFalsyFallbackDeclarationResolver('zIndex', 'unset'),
         createElementAlignDeclaration,
         scope => [createDisplayDeclaration(scope)],
+        createDisplayVisibilityReleaseDeclarations,
         createPositionDeclarations,
         createElementWidthDeclaration,
         createPropertyDeclarationResolver('flex'),
@@ -284,6 +289,7 @@ function createSectionContainerDeclarationResolvers(): StyleDeclarationResolver[
         createLegacyComponentSizeDeclarationResolver('minHeight', 'unset'),
         createLegacyComponentSizeDeclarationResolver('maxHeight', 'unset'),
         scope => [createDisplayDeclaration(scope)],
+        createDisplayVisibilityReleaseDeclarations,
         createBackgroundDeclarations,
         scope => createPositionDeclarations(scope, { includeStickyWidth: true }),
         createPropertyDeclarationResolver('cursor'),
@@ -555,7 +561,59 @@ function isDirectSectionChild(scope: DeclarationScope) {
  * Creates declaration resolvers for `wwLayout` CSS stored as component content.
  */
 function createLayoutDeclarationResolvers(): StyleDeclarationResolver[] {
-    return [createLayoutDeclarations];
+    return [createLayoutDeclarations, createDisplayVisibilityReleaseDeclarations];
+}
+
+/**
+ * Lets a breakpoint's own fixed display apply under a display bound to a formula on a wider breakpoint.
+ *
+ * Where the formula resolves, the runtime sets `--ww-runtime-display-visibility` and protects `display` with it
+ * `!important` for that breakpoint and every narrower one (`styleCompilerRuntimeStyleSheet.ts`), so that a layout
+ * class cannot show an element the formula hides. Without this release, a formula answering `none` on desktop also
+ * hid the element on a tablet whose display is fixed to `flex`. The release is important too, in an earlier layer
+ * than the runtime value, so it wins; it stays inside this breakpoint's own width range, so a narrower breakpoint that
+ * binds its display again keeps its gate.
+ */
+function createDisplayVisibilityReleaseDeclarations(scope: DeclarationScope): CompiledStyleDeclaration[] {
+    const index = STYLE_BREAKPOINTS.findIndex(breakpoint => breakpoint.name === scope.breakpoint);
+    if (index <= 0) return [];
+
+    let ownDisplayIsFixed = false;
+    for (let position = index; position >= 0; position--) {
+        const display = resolveRawStyleProperty({
+            input: scope.input,
+            source: scope.source,
+            property: 'display',
+            state: scope.state,
+            breakpoint: STYLE_BREAKPOINTS[position].name,
+            slot: scope.slot('style'),
+        });
+        // An empty value clears the slot: the wider breakpoint applies, with its gate.
+        if (display === undefined || display === null || display === '') continue;
+
+        if (!ownDisplayIsFixed) {
+            // The display that applies here is bound: its own gate is the right one.
+            if (isDynamicValue(display)) return [];
+            ownDisplayIsFixed = true;
+            continue;
+        }
+        if (!isDynamicValue(display)) continue;
+
+        return [
+            {
+                property: STYLE_RUNTIME_DISPLAY_VISIBILITY,
+                value: 'initial',
+                important: true,
+                rule: {
+                    keySuffix: 'display-visibility-release',
+                    selector: scope.selector,
+                    mediaQuery: getStyleBreakpointRangeMediaQuery(scope.breakpoint),
+                },
+            },
+        ];
+    }
+
+    return [];
 }
 
 /**
@@ -1248,6 +1306,7 @@ function createBackgroundDeclarations(scope: DeclarationScope) {
                 ? {
                       type: 'background-image' as const,
                       assetBaseUrl: scope.input.assetBaseUrl,
+                      ...(scope.input.copiedAssetBaseUrl ? { copiedAssetBaseUrl: scope.input.copiedAssetBaseUrl } : {}),
                       fallbackValue: 'none',
                   }
                 : BACKGROUND_EMPTY_FALLBACKS[property];
@@ -1263,11 +1322,17 @@ function createBackgroundDeclarations(scope: DeclarationScope) {
         }
     }
 
+    const assetBaseUrl = getBackgroundImageAssetBaseUrl(
+        backgroundStyle.backgroundImage,
+        scope.input.assetBaseUrl,
+        scope.input.copiedAssetBaseUrl
+    );
+
     if (isStyleDynamicVariableReference(backgroundStyle.backgroundColor)) {
         return [
             {
                 property: 'background',
-                value: getCompiledBackgroundShorthand(backgroundStyle, scope.input.assetBaseUrl),
+                value: getCompiledBackgroundShorthand(backgroundStyle, assetBaseUrl),
             },
         ];
     }
@@ -1281,12 +1346,12 @@ function createBackgroundDeclarations(scope: DeclarationScope) {
         return [
             {
                 property: 'background',
-                value: getCompiledBackgroundShorthand(backgroundStyle, scope.input.assetBaseUrl),
+                value: getCompiledBackgroundShorthand(backgroundStyle, assetBaseUrl),
             },
         ];
     }
 
-    return getCompiledBackgroundDeclarations(backgroundStyle, scope.input.assetBaseUrl)
+    return getCompiledBackgroundDeclarations(backgroundStyle, assetBaseUrl)
         .filter(declaration => shouldEmitBackgroundDeclaration(declaration.requiredSlotProperties, backgroundValues))
         .map(({ property, value }) => ({ property, value }));
 }

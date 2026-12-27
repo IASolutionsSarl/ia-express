@@ -1,4 +1,4 @@
-const VERSION = 3;
+ const VERSION = 3;
 
 export default class wwObjectHelper {
     static get typeAliases() {
@@ -59,6 +59,16 @@ export default class wwObjectHelper {
         parentLibraryComponentId,
         keepUid = false
     ) {
+        const template = this.normalizeTemplate(wwObjectTemplate, parentSectionId, parentLibraryComponentId);
+         return await wwLib.store.websiteData.createWwObjectFromTemplate({
+            wwObjectTemplate: template,
+            noHistory: true,
+            keepChildren,
+            keepUid,
+        });
+    }
+
+    static normalizeTemplate(wwObjectTemplate, parentSectionId, parentLibraryComponentId) {
         const type = wwObjectTemplate.type;
 
         if (type && !wwObjectTemplate.wwObjectBaseId) {
@@ -77,20 +87,15 @@ export default class wwObjectHelper {
         wwObjectTemplate.parentSectionId = parentSectionId;
         wwObjectTemplate.parentLibraryComponentId = parentLibraryComponentId;
 
-        return await wwLib.store.websiteData.createWwObjectFromTemplate({
-            wwObjectTemplate,
-            noHistory: true,
-            keepChildren,
-            keepUid,
-        });
+        return wwObjectTemplate;
     }
 
-    static async createLibraryComponentInstance(libraryComponentBaseId) {
+    static async createLibraryComponentInstance(libraryComponentBaseId, content = {}) {
         return await wwLib.store.websiteData.createWwObjectFromTemplate({
             wwObjectTemplate: {
                 isWwObject: true,
                 libraryComponentBaseId,
-                content: {},
+                content,
                 _state: {},
             },
             noHistory: true,

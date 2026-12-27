@@ -1,7 +1,7 @@
 import type { Registry, ComponentDefinition, LibraryComponent } from '@/pinia/entities';
 import { withStoreRegistry } from '@/pinia/testRegistry.test-support';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { effectScope, nextTick, reactive, watchEffect } from 'vue';
+import { effectScope, nextTick, reactive, toRaw, watchEffect } from 'vue';
 
 import {
     createElementSelector,
@@ -98,6 +98,146 @@ beforeEach(() => {
 });
 
 describe('styleCompilerReader source indexing', () => {
+    it('reads a class once per target and tracks edits to shared classes and subclasses', async () => {
+        const base = reactive<Record<string, string>>({ width: '214px' });
+        const variant = reactive<Record<string, string>>({});
+        const classes = wwLib.store.libraries.classes;
+        classes.card = {
+            id: 'card',
+            _state: { style: { default: base } },
+            subClasses: { wide: { _state: { style: { default: variant } } } },
+        } as (typeof classes)[string];
+        const active = reactive(['wide']);
+        for (const uid of ['a', 'b']) {
+            elements[uid] = {
+                uid,
+                parentSectionId: 'sectionA',
+                _state: { classes: { default: ['card'] }, subClasses: { default: { card: active } } },
+            };
+        }
+
+        const sources = createEditorStyleCompilerSources();
+        const lookup = vi.spyOn(sources.reader, 'styleClass');
+        const missing = new Set<string>();
+        const stylesheet = createStringStyleSheetAdapter();
+        const run = createStyleCompiler().compileStylesheet({
+            scope: createReactiveCompileScope(sources.scope),
+            reader: sources.reader,
+            stylesheet,
+            mode: 'editor',
+            runtime: {
+                createScope: effectScope,
+                effect: callback =>
+                    watchEffect(callback, {
+                        onTrack({ target, key }) {
+                            if (target === toRaw(variant) && typeof key === 'string' && !Object.hasOwn(target, key)) {
+                                missing.add(key);
+                            }
+                        },
+                    }),
+            },
+        });
+        try {
+            expect(stylesheet.result().match(/214px/g)).toHaveLength(2);
+            expect(lookup).toHaveBeenCalledTimes(2);
+            expect(missing.has('width')).toBe(false);
+            variant.width = '428px';
+            await nextTick();
+            expect(stylesheet.result().match(/428px/g)).toHaveLength(2);
+            active.pop();
+            base.width = '321px';
+            await nextTick();
+            expect(stylesheet.result().match(/321px/g)).toHaveLength(2);
+            delete classes.card;
+            await nextTick();
+            expect(stylesheet.result()).not.toContain('321px');
+        } finally {
+            run.stop();
+        }
+    });
+
+    it('keeps component CSS and inherited display releases on empty breakpoints and reacts to the first override', async () => {
+        const mobile = reactive<Record<string, string>>({});
+        const style = {
+            default: { display: { __wwtype: 'f', code: "'none'" } },
+            tablet: { display: 'flex' },
+            mobile,
+        };
+        elements.card = { uid: 'card', parentSectionId: 'sectionA', _state: { style } };
+        const { reader, scope } = createEditorStyleCompilerSources();
+        const card = reader.element('card')!;
+        card.capabilities = () => ({
+            css: ({ breakpoint }) => [{ property: '--current-screen', value: breakpoint }],
+        });
+        const stylesheet = createStringStyleSheetAdapter();
+        const run = createStyleCompiler().compileStylesheet({
+            scope: createReactiveCompileScope(scope),
+            reader: { ...reader, element: () => card },
+            stylesheet,
+            mode: 'editor',
+            runtime: { createScope: effectScope, effect: watchEffect },
+        });
+        try {
+            expect(stylesheet.result()).toContain('--current-screen: mobile');
+            expect(stylesheet.result().match(/--ww-runtime-display-visibility: initial !important/g)).toHaveLength(2);
+            mobile.padding = '29px';
+            await nextTick();
+            expect(stylesheet.result()).toContain('29px');
+            delete mobile.padding;
+            await nextTick();
+            expect(stylesheet.result()).not.toContain('29px');
+            expect(stylesheet.result()).toContain('--current-screen: mobile');
+        } finally {
+            run.stop();
+        }
+    });
+
+    it('tracks sparse breakpoint keys without subscribing to each absent declaration', async () => {
+        const mobile = reactive<Record<string, string>>({ padding: '37px' });
+        elements.card = { uid: 'card', parentSectionId: 'sectionA', _state: { style: { mobile } } };
+        const sources = createEditorStyleCompilerSources();
+        const stylesheet = createStringStyleSheetAdapter();
+        const missing = new Set<string>();
+        const run = createStyleCompiler().compileStylesheet({
+            scope: createReactiveCompileScope(sources.scope),
+            reader: sources.reader,
+            stylesheet,
+            mode: 'editor',
+            runtime: {
+                createScope: effectScope,
+                effect: callback =>
+                    watchEffect(callback, {
+                        onTrack({ target, key }) {
+                            if (target === toRaw(mobile) && typeof key === 'string' && !Object.hasOwn(target, key)) {
+                                missing.add(key);
+                            }
+                        },
+                    }),
+            },
+        });
+
+        try {
+            expect(stylesheet.result()).toContain('37px');
+            expect(missing.has('width')).toBe(false);
+            mobile.width = '213px';
+            await nextTick();
+            expect(stylesheet.result()).toContain('213px');
+            mobile.width = '319px';
+            await nextTick();
+            expect(stylesheet.result()).toContain('319px');
+            expect(stylesheet.result()).not.toContain('213px');
+            delete mobile.width;
+            await nextTick();
+            expect(stylesheet.result()).not.toContain('319px');
+            elements.card._state!.style = { mobile: { width: '421px' } };
+            await nextTick();
+            expect(stylesheet.result()).toContain('421px');
+            expect(stylesheet.result()).not.toContain('37px');
+        } finally {
+            run.stop();
+        }
+    });
+
     it('keeps the compile scope stable for an Arkero-sized non-structural update', async () => {
         const activePageElementCount = 1_978;
         const projectElementCount = 4_081;
@@ -714,6 +854,41 @@ describe('styleCompilerReader section roots', () => {
         expect(reader.section('sectionA')?.styleSourceId?.()).toBe(7);
     });
 
+    it('shares the section root lookup across targets and refreshes it when roots change', async () => {
+        let reads = 0;
+        const roots = reactive<{ uid: string }[]>([
+            {
+                get uid() {
+                    reads++;
+                    return 'other';
+                },
+            },
+            { uid: 'a' },
+        ]);
+        sections.sectionA = { uid: 'sectionA', content: { default: { wwObjects: roots } } };
+        for (const uid of ['a', 'b', 'c']) elements[uid] = { uid, parentSectionId: 'sectionA' };
+        const { reader } = createEditorStyleCompilerSources();
+        const direct: string[][] = [];
+        const stop = watchEffect(() => {
+            direct.push(['a', 'b', 'c'].filter(uid => reader.element(uid)?.isDirectSectionChild()));
+        });
+        try {
+            expect(direct).toEqual([['a']]);
+            expect(reads).toBe(1);
+            roots[1].uid = 'b';
+            await nextTick();
+            expect(direct.at(-1)).toEqual(['b']);
+            roots.splice(1, 1);
+            await nextTick();
+            expect(direct.at(-1)).toEqual([]);
+            sections.sectionA.content = { default: { wwObjects: [{ uid: 'c' }] } };
+            await nextTick();
+            expect(direct.at(-1)).toEqual(['c']);
+        } finally {
+            stop();
+        }
+    });
+
     it('reactively distinguishes direct section children from nested elements sharing the section id', async () => {
         const sectionRootElements = reactive([{ uid: 'root' }]);
         sections.sectionA = {
@@ -805,6 +980,40 @@ describe('styleCompilerReader component capabilities', () => {
 });
 
 describe('styleCompilerReader library component display capabilities', () => {
+    it('keeps nested roots in dependency order but waits for a library child to mount', () => {
+        elements.pageInstance = createLibraryInstance('pageInstance', 'libraryA');
+        elements.nestedInstance = createLibraryInstance('nestedInstance', 'libraryB');
+        elements.concreteRoot = createElement('concreteRoot', 'flexRootBase');
+        elements.child = createElement('child', 'flexRootBase', true, { '_ww-layout_alignItems': 'center' });
+        libraryComponents.libraryA = { rootElementId: 'nestedInstance' };
+        libraryComponents.libraryB = { rootElementId: 'concreteRoot' };
+        const reader = createEditorStyleCompilerSources().reader;
+        const read = vi.spyOn(reader, 'element');
+        const deferred = new Map<string, () => () => void>();
+        const run = createStyleCompiler().compileStylesheet({
+            scope: {
+                elementUids: ['pageInstance'],
+                sectionUids: [],
+                libraryComponentIds: ['libraryB', 'libraryA'],
+                libraryElementUids: ['child', 'concreteRoot', 'nestedInstance'],
+            },
+            mode: 'editor',
+            reader,
+            stylesheet: createStringStyleSheetAdapter(),
+            registerElement(uid, start) {
+                deferred.set(uid, start);
+                return () => deferred.delete(uid);
+            },
+        });
+        expect(read.mock.calls.map(([uid]) => uid)).toEqual(['concreteRoot', 'nestedInstance']);
+        expect([...deferred.keys()]).toEqual(['child', 'pageInstance']);
+        const stop = deferred.get('child')!();
+        expect(read).toHaveBeenLastCalledWith('child');
+        stop();
+        run.stop();
+        expect(deferred.size).toBe(0);
+    });
+
     it('exposes the immediate library root chain for legacy composite layout inheritance', () => {
         elements.pageInstance = createLibraryInstance('pageInstance', 'libraryA');
         elements.nestedInstance = createLibraryInstance('nestedInstance', 'libraryB');

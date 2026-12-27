@@ -31,6 +31,101 @@ afterEach(() => {
 });
 
 describe('styleCompilerRuntimeStyleSheet', () => {
+    it.each(['none', ' NONE '])('protects hidden display (%s) above user layout and releases it when shown', value => {
+        const doc = new FakeDocument();
+        Object.assign(wwLib, { getFrontDocument: () => doc, wwLog: { warn: vi.fn() } });
+        const variable = {
+            ...createWidthVariable(),
+            property: 'display',
+            cssProperty: 'display',
+            name: '--ww-style-display',
+            validationProperty: 'display',
+        };
+        const hide = setStyleCompilerRuntimeVariable({ componentId: '42', variable, cssValue: value });
+        expect(getVisibilityDeclaration(doc)).toBe('var(--ww-runtime-display-visibility, revert-layer)');
+        expect(getRuntimeDeclaration(doc, '--ww-runtime-display-visibility')).toBe('none');
+        expect(getVisibilityDeclarationPriority(doc)).toBe('important');
+        hide();
+        expect(getVisibilityDeclaration(doc)).toBe('');
+        const show = setStyleCompilerRuntimeVariable({ componentId: '42', variable, cssValue: 'flex' });
+        expect(getVisibilityDeclaration(doc)).toBe('var(--ww-runtime-display-visibility, revert-layer)');
+        expect(getRuntimeDeclaration(doc, '--ww-runtime-display-visibility')).toBe('initial');
+        expect(getVisibilityDeclarationPriority(doc)).toBe('important');
+        show();
+        expect(getVisibilityDeclaration(doc)).toBe('');
+    });
+
+    it.each([
+        ['block', 'var(--ww-runtime-display-visibility, revert-layer)'],
+        ['inline', ''],
+    ])('guards a bound display only where var() takes revert-layer as its fallback (probe: %s)', (display, guard) => {
+        const doc = new FakeRenderedDocument(display);
+        Object.assign(wwLib, { getFrontDocument: () => doc, wwLog: { warn: vi.fn() } });
+        const variable = {
+            ...createWidthVariable(),
+            property: 'display',
+            cssProperty: 'display',
+            name: '--ww-style-display',
+            validationProperty: 'display',
+        };
+        const show = setStyleCompilerRuntimeVariable({ componentId: '42', variable, cssValue: 'flex' });
+        expect(doc.probe.style.getPropertyValue('display')).toBe(
+            'var(--ww-runtime-keyword-fallback-probe, revert-layer)'
+        );
+        expect(doc.probe.removed).toBe(true);
+        expect(getVisibilityDeclaration(doc)).toBe(guard);
+        // the bound display itself is written either way
+        expect(getRuntimeDeclaration(doc, '--ww-style-display')).toBe('flex');
+        show();
+    });
+
+    it('releases responsive visibility overrides on clear and cleanup', () => {
+        const doc = new FakeDocument();
+        Object.assign(wwLib, { getFrontDocument: () => doc, wwLog: { warn: vi.fn() } });
+        const variable = {
+            ...createWidthVariable(),
+            property: 'display',
+            cssProperty: 'display',
+            name: '--ww-style-display',
+            validationProperty: 'display',
+            breakpoint: 'tablet' as const,
+        };
+        const clearVariable = setStyleCompilerRuntimeVariableClear({ componentId: '42', variable });
+        expect(getVisibilityDeclaration(doc, 'tablet')).toBe('var(--ww-runtime-display-visibility, revert-layer)');
+        expect(getRuntimeDeclaration(doc, '--ww-runtime-display-visibility', 'tablet')).toBe('initial');
+        expect(getVisibilityDeclarationPriority(doc, 'tablet')).toBe('important');
+        clearVariable();
+        expect(getVisibilityDeclaration(doc, 'tablet')).toBe('');
+        const clear = setStyleCompilerRuntimeClear({ componentId: '42', variable });
+        expect(getVisibilityDeclaration(doc, 'tablet')).toBe('var(--ww-runtime-display-visibility, revert-layer)');
+        expect(getRuntimeDeclaration(doc, '--ww-runtime-display-visibility', 'tablet')).toBe('initial');
+        expect(getVisibilityDeclarationPriority(doc, 'tablet')).toBe('important');
+        clear();
+        expect(getVisibilityDeclaration(doc, 'tablet')).toBe('');
+    });
+
+    it('keeps an explicitly important display binding as its requested value', () => {
+        const doc = new FakeDocument();
+        Object.assign(wwLib, { getFrontDocument: () => doc, wwLog: { warn: vi.fn() } });
+        const variable = {
+            ...createWidthVariable(),
+            property: 'display',
+            cssProperty: 'display',
+            name: '--ww-style-display',
+            validationProperty: 'display',
+        };
+        const stop = setStyleCompilerRuntimeVariable({
+            componentId: '42',
+            variable: { ...variable, directDeclaration: true },
+            cssValue: 'grid !important',
+        });
+        expect(getRuntimeDeclaration(doc, 'display')).toBe('grid');
+        expect(getRuntimeDeclarationPriority(doc, 'display')).toBe('important');
+        expect(getRuntimeDeclaration(doc, '--ww-runtime-display-visibility')).toBe('');
+        stop();
+        expect(getVisibilityDeclaration(doc)).toBe('');
+    });
+
     it.each(['element', 'section-element', 'section-layout'] as const)(
         'writes %s fragment bindings using the explicit rendered component id and cleans up hidden instances',
         async kind => {
@@ -749,6 +844,17 @@ describe('styleCompilerRuntimeStyleSheet', () => {
         ]);
         expect(getFirstStyleRule(definitionLayer)?.style.getPropertyValue('--ww-style-display')).toBe('flex');
         expect(getFirstStyleRule(instanceLayer)?.style.getPropertyValue('--ww-style-display')).toBe('none');
+        // The gate must use normal cascade precedence; important declarations are identical
+        // so the reversed priority of important layers cannot invert definition/instance.
+        expect(getFirstStyleRule(definitionLayer)?.style.getPropertyValue('--ww-runtime-display-visibility')).toBe(
+            'initial'
+        );
+        expect(getFirstStyleRule(instanceLayer)?.style.getPropertyValue('--ww-runtime-display-visibility')).toBe(
+            'none'
+        );
+        expect(getFirstStyleRule(definitionLayer)?.style.getPropertyValue('display')).toBe('');
+        expect(getFirstStyleRule(instanceLayer)?.style.getPropertyValue('display')).toBe('');
+        expect(getVisibilityDeclaration(doc)).toBe('var(--ww-runtime-display-visibility, revert-layer)');
     });
 
     it('installs instance-scoped bound keyframes and removes both outputs on cleanup', () => {
@@ -1031,6 +1137,22 @@ function getKeyframesRules(doc: FakeDocument) {
     return collectRules(doc.styleElement.sheet).filter(isFakeKeyframesRule);
 }
 
+function getVisibilityRule(doc: FakeDocument, breakpoint: 'default' | 'tablet' = 'default') {
+    const runtime = getGroupingRule(doc.styleElement.sheet, '@layer ww-style-runtime {}');
+    const visibility = runtime && getGroupingRule(runtime, '@layer visibility {}');
+    const parent =
+        breakpoint === 'tablet' && visibility
+            ? getGroupingRule(visibility, '@media (max-width: 991px) {}')
+            : visibility;
+    return getFirstStyleRule(parent);
+}
+function getVisibilityDeclaration(doc: FakeDocument, breakpoint: 'default' | 'tablet' = 'default') {
+    return getVisibilityRule(doc, breakpoint)?.style.getPropertyValue('display') || '';
+}
+function getVisibilityDeclarationPriority(doc: FakeDocument, breakpoint: 'default' | 'tablet' = 'default') {
+    return getVisibilityRule(doc, breakpoint)?.style.getPropertyPriority('display') || '';
+}
+
 function getRuntimeDeclaration(doc: FakeDocument, property: string, breakpoint: 'default' | 'tablet' = 'default') {
     const runtimeLayer = getGroupingRule(doc.styleElement.sheet, '@layer ww-style-runtime {}');
     const elementLayer = runtimeLayer && getGroupingRule(runtimeLayer, '@layer element {}');
@@ -1247,6 +1369,34 @@ class FakeDocument {
 
     createElement() {
         return this.styleElement;
+    }
+}
+
+/** A document whose engine resolves `display` of the `var()` probe to `display`. */
+class FakeRenderedDocument extends FakeDocument {
+    readonly probe = new FakeProbe();
+    readonly body = { appendChild: vi.fn() };
+
+    constructor(display: string) {
+        super();
+        Object.assign(this.defaultView, { getComputedStyle: () => ({ display }) });
+    }
+
+    override createElement(tag?: string): FakeStyleElement {
+        return tag === 'div' ? (this.probe as unknown as FakeStyleElement) : super.createElement();
+    }
+}
+
+class FakeProbe {
+    removed = false;
+    private readonly values = new Map<string, string>();
+    readonly style = {
+        setProperty: (property: string, value: string) => void this.values.set(property, value),
+        getPropertyValue: (property: string) => this.values.get(property) || '',
+    };
+
+    remove() {
+        this.removed = true;
     }
 }
 

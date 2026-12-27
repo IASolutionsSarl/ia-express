@@ -34,8 +34,7 @@ function parseAppUrls(value) {
         if (Array.isArray(parsed)) {
             return parsed.filter(url => typeof url === 'string' && url);
         }
-    } catch {
-    }
+    } catch {}
 
     return [value];
 }
@@ -48,8 +47,13 @@ function getOrigin(url) {
     }
 }
 
+// Generated staging sites: `<project>.staging.weweb.app`, or `<project>-staging.weweb.io` under their former names. On
+// weweb.app the project's own subdomain may end in "-staging" in production, so only the `staging.` label counts there.
 function resolveEnvironmentFromOrigin(currentOrigin) {
-    return currentOrigin?.includes('-staging.') ? 'staging' : 'production';
+    const origin = currentOrigin || '';
+    if (/\.staging\.(weweb[a-z0-9-]*\.app|localhost)(:\d+)?$/.test(origin)) return 'staging';
+    if (/\.weweb[a-z0-9-]*\.app(:\d+)?$/.test(origin)) return 'production';
+    return origin.includes('-staging.') ? 'staging' : 'production';
 }
 
 export function getFrontEnvVariables() {

@@ -20,7 +20,7 @@ export type ElementStyleTargetDescriptor = {
     key: string;
     group: Extract<StyleRuleGroup, 'library' | 'element'>;
     kind: Extract<StyleSurfaceKind, 'element'>;
-    uid: string;
+     uid: string;
     emitDefaultDeclarations?: boolean;
 };
 
@@ -49,7 +49,10 @@ export function createStyleTargetDescriptors(input: StyleCompilerInput) {
 
     // Library component definitions are the lowest-priority generated CSS group. If an instance
     // source targets the same rendered element later, the instance group must win.
-    const sortedLibraryComponentIds = sortLibraryComponentIdsTopologically(input.scope.libraryComponentIds, input.reader);
+    const sortedLibraryComponentIds = sortLibraryComponentIdsTopologically(
+        input.scope.libraryComponentIds,
+        input.reader
+    );
 
     for (const libraryComponentId of sortedLibraryComponentIds) {
         const rootElementUid = input.reader.libraryComponent(libraryComponentId)?.rootElementUid();
@@ -59,6 +62,7 @@ export function createStyleTargetDescriptors(input: StyleCompilerInput) {
         libraryElementUids.add(rootElementUid);
     }
 
+ 
     for (const elementUid of input.scope.libraryElementUids || []) {
         addElementTargetDescriptor(targets, seenTargetKeys, elementUid, 'library');
         libraryElementUids.add(elementUid);
@@ -109,7 +113,8 @@ function sortLibraryComponentIdsTopologically(
 
         visitingIds.add(libraryComponentId);
 
-        const childLibraryComponentIds = reader.libraryComponent(libraryComponentId)?.childLibraryComponentIds?.() || [];
+        const childLibraryComponentIds =
+            reader.libraryComponent(libraryComponentId)?.childLibraryComponentIds?.() || [];
 
         for (const childLibraryComponentId of childLibraryComponentIds) {
             if (knownIds.has(childLibraryComponentId)) visitLibraryComponentId(childLibraryComponentId);
@@ -158,7 +163,8 @@ export function createStyleTargetSurfaces(source: StyleSourceReader, target: Sty
     if (target.kind === 'section-element') {
         const sectionSource = source as StyleSectionReader;
         const surfaces = [createSectionStyleSurface(sectionSource, target.kind, target.group)];
-        if (sourceInheritsLayout(sectionSource)) surfaces.push(createSectionLayoutStyleSurface(sectionSource, target.group));
+        if (sourceInheritsLayout(sectionSource))
+            surfaces.push(createSectionLayoutStyleSurface(sectionSource, target.group));
 
         return surfaces;
     }

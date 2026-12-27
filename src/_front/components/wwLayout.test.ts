@@ -1,21 +1,42 @@
+// @vitest-environment jsdom
 import { withStoreRegistry } from '@/pinia/testRegistry.test-support';
-import { computed, createSSRApp, defineComponent, h, provide, reactive, ref, unref } from 'vue';
+import {
+    computed,
+    createApp,
+    createRenderer,
+    createSSRApp,
+    defineComponent,
+    h,
+    nextTick,
+    provide,
+    reactive,
+    ref,
+    unref,
+} from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const layoutFixture = vi.hoisted(() => ({
+    propose: vi.fn(),
+    editable: false,
+    children: null as { value: unknown } | null,
     items: [
         { uid: 'first', isWwObject: true },
         { uid: 'last', isWwObject: true },
     ],
 }));
 
+vi.mock('@/_front/use/editor/canvasComponentWrites', () => ({
+    isWritingThroughEditor: () => true,
+    proposeComponentWrite: layoutFixture.propose,
+}));
+
 vi.mock('@/_common/use/useComponent.js', async () => {
     const { computed } = await import('vue');
     return {
         useParentContentProperty: () => ({
-            rawProperty: computed(() => layoutFixture.items),
-            property: computed(() => layoutFixture.items),
+            rawProperty: computed(() => layoutFixture.children?.value ?? layoutFixture.items),
+            property: computed(() => layoutFixture.children?.value ?? layoutFixture.items),
         }),
     };
 });
@@ -31,7 +52,7 @@ vi.mock('@/_front/use/useLayoutItemMarker', async importOriginal => {
 vi.mock('@/_common/helpers/styleCompiler', () => ({ getFlexDirection: vi.fn(() => 'row') }));
 vi.mock('@/_common/editor/interaction/dragPreview', () => ({
     getDragPlaceholderStyle: vi.fn(() => ({})),
-    getEmptyLayoutPlaceholderKind: vi.fn(() => null),
+    getEmptyLayoutPlaceholderKind: vi.fn(() => 'helper'),
 }));
 vi.mock('@/_common/editor/use/useEditorDrag', async () => {
     const { ref } = await import('vue');
@@ -40,7 +61,7 @@ vi.mock('@/_common/editor/use/useEditorDrag', async () => {
 vi.mock('@/_front/use/editor/useEditorLibraryComponent.js', async () => {
     const { ref } = await import('vue');
     return {
-        useCanLayoutBeEdited: () => ref(false),
+        useCanLayoutBeEdited: () => ref(layoutFixture.editable),
         useCanLayoutInteract: () => ref({ canInteract: false }),
     };
 });
@@ -97,6 +118,9 @@ function createLayoutApp({
     resolveDisplay,
     resolveTextAlign,
     slotOmitsItemStyle = false,
+    componentData = ref({}),
+    layers = {},
+    appFactory = createSSRApp,
 }: {
     slot?: (props: Record<string, unknown>) => unknown;
     elementStyles?: unknown[];
@@ -107,6 +131,9 @@ function createLayoutApp({
     resolveDisplay?: () => string;
     resolveTextAlign?: () => string | undefined;
     slotOmitsItemStyle?: boolean;
+    componentData?: ReturnType<typeof ref>;
+    layers?: Record<string, unknown>;
+    appFactory?: (component: any) => any;
 }) {
     const content = reactive({
         '_ww-layout_flexDirection': 'row',
@@ -125,7 +152,7 @@ function createLayoutApp({
             };
         },
     });
-    const app = createSSRApp({
+    const app = appFactory({
         setup() {
             provide('componentContent', content);
             provide(
@@ -141,7 +168,8 @@ function createLayoutApp({
                 rawTextAlign: () => textAlign,
             });
             provide('_wwElementUid', 'layout-owner');
-            provide('componentData', ref({}));
+            provide('componentData', componentData);
+            provide('_wwLibraryComponentLayers', layers);
 
             return () =>
                 h(
@@ -159,9 +187,98 @@ function createLayoutApp({
     return app;
 }
 
+// A real Vue client renderer: lifecycle hooks execute, without starting a browser or an application server.
+function createLifecycleRenderer() {
+    const node = (type: string) => ({ type, children: [] as any[], parent: null as any, text: '' });
+    return createRenderer<any, any>({
+        createElement: node,
+        createText: text => ({ ...node('text'), text }),
+        createComment: text => ({ ...node('comment'), text }),
+        insert(child, parent, anchor = null) {
+            if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
+            child.parent = parent;
+            const index = anchor ? parent.children.indexOf(anchor) : -1;
+            if (index === -1) parent.children.push(child);
+            else parent.children.splice(index, 0, child);
+        },
+        remove(child) {
+            if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
+            child.parent = null;
+        },
+        setElementText(element, text) {
+            element.text = text;
+        },
+        setText(element, text) {
+            element.text = text;
+        },
+        parentNode: element => element.parent,
+        nextSibling: element => element.parent?.children[element.parent.children.indexOf(element) + 1] || null,
+        patchProp: () => {},
+    });
+}
+
 describe('wwLayout Vue adapter', () => {
     beforeEach(() => {
         installWwLib();
+        layoutFixture.children = null;
+        layoutFixture.editable = false;
+        layoutFixture.propose.mockClear();
+    });
+
+    it.each([
+        { editing: true, copy: false, requests: 1 },
+        { editing: true, copy: true, requests: 0 },
+        { editing: false, copy: false, requests: 0 },
+    ])(
+        'binds an empty repeat in the isolated canvas (editing=$editing, copy=$copy)',
+        async ({ editing, copy, requests }) => {
+            layoutFixture.children = ref<unknown>([]);
+            layoutFixture.editable = true;
+            wwLib.editorUXStore.isEditing.value = editing;
+            const app = createLayoutApp({ appFactory: createApp });
+            app.provide('bindingContext', { isACopy: copy });
+            const root = document.createElement('div');
+            app.mount(root);
+            layoutFixture.children.value = { __wwtype: 'd', data: [{}, {}, {}], repeatable: [] };
+            await nextTick();
+            expect(root.querySelectorAll('.ww-layout__placeholder')).toHaveLength(editing ? 3 : 0);
+            expect(layoutFixture.propose).toHaveBeenCalledTimes(requests);
+            if (requests) {
+                expect(layoutFixture.propose).toHaveBeenCalledWith({
+                    write: 'emptyRepeat',
+                    target: 'element',
+                    uid: 'layout-owner',
+                    path: 'children',
+                });
+            }
+            app.unmount();
+        }
+    );
+
+    it.each(['empty', 'removed', 'filled'])('rechecks a new %s repeat when leaving Preview', async state => {
+        layoutFixture.children = ref<unknown>([]);
+        layoutFixture.editable = true;
+        const app = createLayoutApp({ appFactory: createApp });
+        app.mount(document.createElement('div'));
+        layoutFixture.children.value = { __wwtype: 'd', data: [1, 2, 3], repeatable: [] };
+        await nextTick();
+        expect(layoutFixture.propose).not.toHaveBeenCalled();
+        if (state === 'removed') layoutFixture.children.value = [];
+        if (state === 'filled')
+            layoutFixture.children.value = {
+                __wwtype: 'd',
+                data: [1],
+                repeatable: [{ uid: 'child', isWwObject: true }],
+            };
+        await nextTick();
+        wwLib.editorUXStore.isEditing.value = true;
+        await nextTick();
+        wwLib.editorUXStore.isEditing.value = false;
+        await nextTick();
+        wwLib.editorUXStore.isEditing.value = true;
+        await nextTick();
+        expect(layoutFixture.propose).toHaveBeenCalledTimes(state === 'empty' ? 1 : 0);
+        app.unmount();
     });
 
     it('moves a child once across two repeat occurrences of the same authored layout', async () => {
@@ -251,5 +368,95 @@ describe('wwLayout Vue adapter', () => {
         await renderToString(createLayoutApp({ elementStyles, slotOmitsItemStyle: true }));
 
         expect(elementStyles).toEqual([undefined, { marginLeft: 'auto' }]);
+    });
+
+    it.each(['dropzone flag removed', 'parent identity changed'])(
+        'cleans the registered layout key after %s without touching another instance',
+        async change => {
+            const renderer = createLifecycleRenderer();
+            const data = ref({
+                parentLibraryComponentId: 'base',
+                _state: { libraryComponentInjected: { 'content.children': true } },
+            });
+            const siblingData = ref({
+                parentLibraryComponentId: 'base',
+                _state: { libraryComponentInjected: { 'content.children': true } },
+            });
+            const errors: unknown[] = [];
+            const first = createLayoutApp({
+                componentData: data,
+                layers: { base: { componentIdentifier: { uid: 'instance-a' } } },
+                appFactory: renderer.createApp,
+            });
+            const sibling = createLayoutApp({
+                componentData: siblingData,
+                layers: { base: { componentIdentifier: { uid: 'instance-b' } } },
+                appFactory: renderer.createApp,
+            });
+            first.config.errorHandler = (error: unknown) => errors.push(error);
+            sibling.config.errorHandler = (error: unknown) => errors.push(error);
+            first.mount({ children: [] });
+            sibling.mount({ children: [] });
+            const map = wwLib.globalVariables.componentLayoutChildren;
+            const firstKey = 'element_layout-owner_instance-a_children';
+            const siblingKey = 'element_layout-owner_instance-b_children';
+            const [firstId] = map.get(firstKey);
+            const siblingIds = [...map.get(siblingKey)];
+            expect(wwLib.globalVariables.layoutOptions.has(firstId)).toBe(true);
+            if (change === 'dropzone flag removed') data.value._state.libraryComponentInjected = {} as any;
+            else data.value.parentLibraryComponentId = 'detached';
+            first.unmount();
+            await nextTick();
+            expect(errors).toEqual([]);
+            expect(map.has(firstKey)).toBe(false);
+            expect(map.get(siblingKey)).toEqual(siblingIds);
+            expect(wwLib.globalVariables.layoutOptions.has(firstId)).toBe(false);
+            sibling.unmount();
+            await nextTick();
+            expect(map.size).toBe(0);
+        }
+    );
+
+    it('cleans its original non-dropzone registration after a dropzone marker is added late', async () => {
+        const renderer = createLifecycleRenderer();
+        const data = ref({
+            parentLibraryComponentId: 'base',
+            _state: { libraryComponentInjected: {} as Record<string, boolean> },
+        });
+        const errors: unknown[] = [];
+        const app = createLayoutApp({
+            componentData: data,
+            layers: { base: { componentIdentifier: { uid: 'instance-a' } } },
+            appFactory: renderer.createApp,
+        });
+        const sibling = createLayoutApp({ appFactory: renderer.createApp });
+        app.config.errorHandler = (error: unknown) => errors.push(error);
+        sibling.config.errorHandler = (error: unknown) => errors.push(error);
+        app.mount({ children: [] });
+        sibling.mount({ children: [] });
+        const key = 'element_layout-owner_children';
+        const [, siblingId] = wwLib.globalVariables.componentLayoutChildren.get(key);
+        data.value._state.libraryComponentInjected['content.children'] = true;
+        app.unmount();
+        await nextTick();
+        expect(errors).toEqual([]);
+        expect(wwLib.globalVariables.componentLayoutChildren.get(key)).toEqual([siblingId]);
+        sibling.unmount();
+        await nextTick();
+        expect(wwLib.globalVariables.componentLayoutChildren.size).toBe(0);
+        expect(wwLib.globalVariables.layoutOptions.size).toBe(0);
+    });
+
+    it('does not fail disposal when its registry entry was already released', async () => {
+        const renderer = createLifecycleRenderer();
+        const errors: unknown[] = [];
+        const app = createLayoutApp({ appFactory: renderer.createApp });
+        app.config.errorHandler = (error: unknown) => errors.push(error);
+        app.mount({ children: [] });
+        wwLib.globalVariables.componentLayoutChildren.clear();
+        app.unmount();
+        await nextTick();
+        expect(errors).toEqual([]);
+        expect(wwLib.globalVariables.layoutOptions.size).toBe(0);
     });
 });

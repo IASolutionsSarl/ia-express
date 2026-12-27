@@ -27,6 +27,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each integration reads its own config
         config: any;
         isWorkspaceConnection?: boolean;
+        workspaceId?: string;
         projectHasAccess?: boolean;
         /**
          * A workspace connection's: whether the user may use it themselves, and so add it to the project or remove it.
@@ -62,7 +63,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     }
 
     async function initializeConnectionInstance(connectionId: string) {
-        const rawConnection = connections.value[connectionId];
+         const rawConnection = connections.value[connectionId];
         if (!rawConnection || !isUsable(rawConnection)) return;
 
         const connection = resolveConnection(rawConnection);
@@ -89,7 +90,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
 
  
     async function initializeIntegrationInstance(integrationKey: string) {
-        const integration = integrationCore[integrationKey];
+         const integration = integrationCore[integrationKey];
         if (!integration?.init) return;
 
         try {
@@ -129,12 +130,10 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     }
 
     function getCodeExposedConnections() {
-        return Object.values(connections.value).filter(
-            connection =>
-                CODE_EXPOSED_INTEGRATIONS.includes(connection.integration) &&
-                isUsable(connection) &&
-                instances[connection.id]
+        const available = Object.values(connections.value).filter(
+            connection => CODE_EXPOSED_INTEGRATIONS.includes(connection.integration) && isUsable(connection)
         );
+         return available.filter(connection => instances[connection.id]);
     }
 
     return {

@@ -87,6 +87,19 @@ describe('page collection dependencies', () => {
         expect(input.getComponentElements).not.toHaveBeenCalled();
     });
 
+    it('finds embedded UUIDs, case-sensitive matches and overlapping references in dependency order', () => {
+        const first = 'efcdabcd-0000-0000-0000-0000ababcdef';
+        const second = 'ababcdef-0000-0000-0000-000000000001';
+        const third = '00000000-0000-0000-0000-000000000002';
+        const collections = [{ id: third }, { id: first }, { id: first.toUpperCase() }, { id: second, value: third }];
+        const page = 'prefix-' + first + second.slice(8) + '-suffix';
+        expect(collectPageCollections({ ...defaults(), page, collections })).toEqual([
+            collections[0],
+            collections[1],
+            collections[3],
+        ]);
+    });
+
     it('handles a deep dependency chain without recursive traversal', () => {
         const collections = Array.from({ length: 1200 }, (_, index) => ({
             id: `collection-${index.toString().padStart(4, '0')}`,

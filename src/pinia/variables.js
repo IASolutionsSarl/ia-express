@@ -69,7 +69,7 @@ export const useVariablesStore = defineStore('variables', () => {
 
         const that = this;
         function get() {
-            return that.values[id];
+             return that.values[id];
         }
         function set(value) {
             that.setValue(id, value);
@@ -362,7 +362,7 @@ function getLocalStorageVariableInitValue(variable) {
     return value;
 }
 
-function getQueryVariableInitValue(variable, toRoute) {
+export function getQueryVariableInitValue(variable, toRoute) {
     let value = undefined;
     const query = toRoute ? toRoute.query : {};
 

@@ -1,7 +1,6 @@
 import { resetCollections, fetchNonStaticCollectionsData } from './collections';
 import { executeWorkflows, resetWorkflows } from './workflows';
 
- 
 let isFirstLoad = true;
 const beforeUnload = () => {
     executeWorkflows('page-unload');
@@ -22,8 +21,11 @@ export async function initializeIntegrationInstances() {
     await integrationsStore.initializeInstances();
 }
 
- export async function initializeData(toRoute, forceReset = false) {
- 
+export async function initializeData(toRoute, forceReset = false) {
+    // A manual refresh supersedes in-flight collection reads just like a new page.
+     const navigationId = wwLib.globalVariables._navigationId;
+    const stale = () =>
+        import.meta.env.WW_EDITOR_ROLE === 'canvas' && navigationId !== wwLib.globalVariables._navigationId;
     const variablesStore = wwLib.store.variables;
     const backTableViewsStore = wwLib.store.backTableViews;
     const backAuthStore = wwLib.store.backAuth;
@@ -39,31 +41,10 @@ export async function initializeIntegrationInstances() {
     resetCollections(resetPersistant);
     resetWorkflows();
      variablesStore.resetVariables(toRoute, resetPersistant);
-    if (forceReset) {
-        wwLib.$emit('reset-library-variables');
-    }
-    await backAuthStore.refresh();
+     await backAuthStore.refresh();
+    if (stale()) return;
 
-    /*=================================/
-    / ONLOAD BEFORE FETCH              /
-    /=================================*/
-    if (resetPersistant) {
-        await executeWorkflows('before-collection-fetch-app');
-    }
-    await executeWorkflows('before-collection-fetch');
-
-    /*=================================/
-    / FETCH COLLECTIONS                /
-    /=================================*/
-    await fetchNonStaticCollectionsData();
-
-    /*=================================/
-    / ONLOAD AFTER FETCH               /
-    /=================================*/
-    if (resetPersistant) {
-        await executeWorkflows('onload-app');
-    }
-    await executeWorkflows('onload');
+    await loadPageData(resetPersistant, stale);
 
     /*=================================/
     / SETUP UNLOAD EVENT               /
@@ -73,11 +54,37 @@ export async function initializeIntegrationInstances() {
     wwLib.getFrontWindow().removeEventListener('beforeunload', beforeUnload);
     wwLib.getFrontWindow().addEventListener('beforeunload', beforeUnload);
     /* wwFront:end */
-
- }
+}
 
 export async function onPageUnload() {
     await executeWorkflows('page-unload');
 }
 
- 
+// Connect as replays the same app and page triggers, but the confirmed profile
+// and the mounted page's variables must survive that refresh.
+export async function loadPageData(resetPersistant, stale) {
+    /*=================================/
+    / ONLOAD BEFORE FETCH              /
+    /=================================*/
+    if (resetPersistant) {
+        await executeWorkflows('before-collection-fetch-app');
+        if (stale()) return;
+    }
+    await executeWorkflows('before-collection-fetch');
+    if (stale()) return;
+
+    /*=================================/
+    / FETCH COLLECTIONS                /
+    /=================================*/
+    await fetchNonStaticCollectionsData();
+    if (stale()) return;
+
+    /*=================================/
+    / ONLOAD AFTER FETCH               /
+    /=================================*/
+    if (resetPersistant) {
+        await executeWorkflows('onload-app');
+        if (stale()) return;
+    }
+    await executeWorkflows('onload');
+}

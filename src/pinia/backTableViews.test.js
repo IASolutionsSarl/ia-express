@@ -41,6 +41,21 @@ describe('backTableViews store', () => {
         );
     });
 
+    it.each(['resolve', 'reject'])('discards an old table request after Reload Data (%s)', async outcome => {
+        const store = useBackTableViewsStore();
+        const id = '69d39c1b-f2a3-482f-9721-77378cc34a72';
+        store.add(id, { id, config: {} });
+        const pending = Promise.withResolvers();
+        mocks.loadTableView.mockReturnValueOnce(pending.promise);
+        const request = store.fetchData(id, { noLog: true });
+        store.resetData(true);
+        if (outcome === 'reject') pending.reject(new Error('Old request'));
+        else pending.resolve({ data: [{ id: 'old' }] });
+        await expect(request).resolves.toBeUndefined();
+        expect(Object.hasOwn(store.data, id)).toBe(false);
+        expect(Object.hasOwn(store.states, id)).toBe(false);
+    });
+
     it('exposes grouped results through groups and fetches their initial rows', async () => {
         const tableViewId = '69d39c1b-f2a3-482f-9721-77378cc34a72';
         const groups = [

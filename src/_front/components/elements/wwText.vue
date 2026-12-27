@@ -2,10 +2,11 @@
     <wwEditableText
         class="ww-text"
         :tag="tag"
-        :disabled="!canEditText"
+        :disabled="!canEditText || managedInlineText"
         :model-value="internalText"
         :links="links"
         :sanitize="sanitize"
+        v-on="managedInlineText ? { pointerupCapture: nominateInlineText } : {}"
         @update:modelValue="updateText"
         @add-link="addLink"
         @remove-link="removeLink"
@@ -29,6 +30,9 @@ export default {
         };
     },
      computed: {
+        managedInlineText() {
+             return false;
+        },
         canEditText() {
              /* wwFront:start */
             // eslint-disable-next-line no-unreachable
@@ -60,6 +64,8 @@ export default {
         },
     },
      methods: {
+        nominateInlineText(event) {
+         },
         updateText(text) {
             /* wwFront:start */
             return;
@@ -95,3 +101,6 @@ export default {
     },
 };
 </script>
+
+<style scoped>
+ </style>

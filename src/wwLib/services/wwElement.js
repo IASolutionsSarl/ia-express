@@ -2,7 +2,7 @@ import { ref, inject, computed, unref, watch } from 'vue';
 import { useLegacyLayoutStyle } from '@/_front/helpers/wwLayoutRuntime';
 import { useRegisterElementLocalContext } from '@/_front/use/useElementLocalContext';
 import { getComponentLabel } from '@/_common/helpers/component/component.js';
-/* wwFront:start */
+ /* wwFront:start */
 import { useRoute } from 'vue-router';
 /* wwFront:end */
 

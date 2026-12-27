@@ -70,6 +70,11 @@ const REGIONS: BackendRegion[] = [
     },
 ];
 
+/** An installed project's region remains readable even when this deployment no longer offers it for new projects. */
+export function getBackendRegion(region: string): BackendRegion | undefined {
+    return REGIONS.find(option => option.value === region);
+}
+
 export function getBackendRegions(): BackendRegion[] {
     const availableRegions = import.meta.env.VITE_APP_AVAILABLE_REGIONS;
     const isProduction = import.meta.env.VITE_APP_ENV_MODE === 'production';

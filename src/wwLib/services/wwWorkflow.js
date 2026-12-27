@@ -6,14 +6,14 @@ export default {
      * @PUBLIC_API
      */
     executeTrigger(trigger, { event, conditions = {} }) {
-        executeWorkflows({ trigger, conditions }, { event });
+         executeWorkflows({ trigger, conditions }, { event });
     },
 
     /**
      * @PUBLIC_API
      */
     async executeGlobal(uid, parameters) {
-        if (!uid) throw new Error('No workflow provided.');
+         if (!uid) throw new Error('No workflow provided.');
         const workflow = wwLib.store.data.frontendWorkflows[uid];
         if (!workflow) throw new Error('Workflow not found.');
         const execution = await executeWorkflow(workflow, {

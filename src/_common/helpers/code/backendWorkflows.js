@@ -1,5 +1,10 @@
  
-import { buildEditorRequestHeaders, buildRequestPayload, requestWithOptionalSSE } from './editorRequests.ts';
+import {
+    projectWorkflowHeaders,
+    buildEditorRequestHeaders,
+    buildRequestPayload,
+    requestWithOptionalSSE,
+} from './editorRequests.ts';
 import { isFile, normalizeFiles } from './filePayload.js';
 import { getValue } from './customCode.js';
 import { convertErrorToObject } from './workflows.js';
@@ -180,23 +185,11 @@ function resolveEditorWorkflowParameters(parameters = {}, fileParameters = [], f
     return resolvedParameters;
 }
 
-function resolveEditorTestParameters(parameters = {}, workflowParameters = []) {
-    const resolvedParameters = { ...parameters };
-
-    for (const parameter of Object.values(workflowParameters || {})) {
-        if (!parameter?.name || !Object.hasOwn(resolvedParameters, parameter.name)) continue;
-        resolvedParameters[parameter.name] = getValue(resolvedParameters[parameter.name]);
-    }
-
-    return resolvedParameters;
-}
-
  
 export async function executeBackendWorkflow(workflowId, parameters = {}, options = {}, context = {}) {
     let workflows,
         workflow = null;
  
-    /* wwFront:start */
     // eslint-disable-next-line no-unreachable
     workflows = Object.values(wwLib.store.data.backendWorkflows);
     workflow = workflows.find(w => w.id === workflowId);
@@ -232,7 +225,7 @@ export async function executeBackendWorkflow(workflowId, parameters = {}, option
             fileParameters,
             shouldBuildMultipartBody
         );
-        const requestOptions = {
+         const requestOptions = {
             method,
             headers,
             ...requestPayload,
@@ -250,8 +243,6 @@ export async function executeBackendWorkflow(workflowId, parameters = {}, option
         delete error.cause;
         throw error;
     }
-
-    /* wwFront:end */
 }
 
 /**

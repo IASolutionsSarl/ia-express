@@ -1,8 +1,10 @@
-import { watchEffect, shallowReactive } from 'vue';
+import { reactive, watch, watchEffect } from 'vue';
 
-import { cloneDeep } from 'lodash-es';
+import { cloneDeep, isEqual } from 'lodash-es';
 import { pluginLifecycleScheduler } from './pluginLifecycleScheduler';
+import { initializesInEditorWindow } from './editorPluginRuntime';
 
+ 
 export default {
     /** @PUBLIC_API Reactive plugin metadata indexed by project plugin ID. */
     get pluginsById() {
@@ -20,8 +22,8 @@ export default {
         const plugin =
             wwLib.store.websiteData.pluginsByComponentId[componentId] ||
             wwLib.store.websiteData.pluginsByNamespace[componentId] ||
-            (await wwLib.store.websiteData.addDevPlugin({ ...(devOptions || {}) }));
-        if (!wwLib.wwPlugins) wwLib.wwPlugins = shallowReactive({});
+            (devOptions && (await wwLib.store.websiteData.addDevPlugin(devOptions)));
+        if (!plugin) return;
         let settings;
          /* wwFront:start */
         // eslint-disable-next-line
@@ -30,18 +32,13 @@ export default {
 
         const store = wwLib.store.componentBases;
         const config = store.configurations[componentId];
- 
         wwLib.store.websiteData.updatePlugin({
             pluginId: plugin.id,
             settings,
             isLoaded: plugin.isLoaded || false,
         });
 
-        this.mountPlugin(plugin, {
-            content: this._devPlugins[plugin.namespace]?.content || content,
-            config: this._devPlugins[plugin.namespace]?.config || config,
-            settings,
-        });
+        this.mountPlugin(plugin, { content, config, settings });
 
      },
     mountPlugin(plugin, { content = {}, config = {}, settings = {} }) {
@@ -110,7 +107,9 @@ export default {
 
          const isLoaded = pluginLifecycleScheduler.register(async () => {
             try {
-                if (wwLib.wwPlugins[plugin.namespace]._onLoad)
+                if (!initializesInEditorWindow(plugin)) {
+                    // Registered for its forms only: the canvas runs this plugin.
+                } else if (wwLib.wwPlugins[plugin.namespace]._onLoad)
                     await wwLib.wwPlugins[plugin.namespace]._onLoad(settings);
                 else if (wwLib.wwPlugins[plugin.namespace].onLoad)
                     await wwLib.wwPlugins[plugin.namespace].onLoad(settings);
@@ -123,7 +122,7 @@ export default {
             });
         });
 
-        this._pluginPromises.push(isLoaded);
+         this._pluginPromises.push(isLoaded);
     },
     async initPlugins() {
         await this.activatePlugins();
@@ -136,5 +135,4 @@ export default {
         return await Promise.all(this._pluginPromises);
     },
     _pluginPromises: [],
-    _devPlugins: {},
 };

@@ -1,4 +1,5 @@
 import { CAPTURE_LIMITS, captureBounded, createNodeBudget, utf8ByteLength, normalizeDiagnosticText, type CaptureResult } from './boundedCapture.ts';
+import { createRedactor, type RedactionOptions } from './logRedaction.ts';
 
 // Persisted remote workflow log (WW-6080): the whole UTF-8 JSON body stays within maxBytes.
 export const ENVELOPE_LIMITS = Object.freeze({
@@ -122,8 +123,15 @@ function encode(envelope: object): { body: string; bytes: number } {
 }
 
 // Synchronous and bounded; callers should still treat a throw as a dropped diagnostic.
-/** @param {{ includeLogs?: boolean }} [options] */
-export function encodeWorkflowLogEnvelope(input: WorkflowLogInput, { includeLogs = true }: { includeLogs?: boolean } = {}): EncodedWorkflowLog {
+// Passwords, tokens and secrets are always masked in what is stored (WW-6128); `redaction` adds known secret
+// values and per-action rules (`actions` only applies to the logs, which are keyed by action id).
+/** @param {{ includeLogs?: boolean, redaction?: import('./logRedaction.ts').RedactionOptions }} [options] */
+export function encodeWorkflowLogEnvelope(
+    input: WorkflowLogInput,
+    { includeLogs = true, redaction = {} }: { includeLogs?: boolean; redaction?: RedactionOptions } = {}
+): EncodedWorkflowLog {
+    const logsRedactor = createRedactor(redaction);
+    const redactor = createRedactor({ secretValues: logsRedactor.secretValues });
     const actionErrors = collectActionErrors(input.logs);
     const workflowErrors = (input.errors || []).slice(0, CAPTURE_LIMITS.maxErrors).map(error => normalizeError(error, boundIdentifier(read(error, 'actionId')) || undefined));
     const allErrors = [...workflowErrors, ...actionErrors].slice(0, CAPTURE_LIMITS.maxErrors);
@@ -132,14 +140,16 @@ export function encodeWorkflowLogEnvelope(input: WorkflowLogInput, { includeLogs
         maxBytes: ENVELOPE_LIMITS.errorsBytes,
         budget: createNodeBudget(ERROR_NODES),
         maxDepth: 3,
+        redactor,
     });
     const logs = includeLogs
-        ? captureBounded(input.logs ?? {}, { maxBytes: ENVELOPE_LIMITS.logsBytes, budget: createNodeBudget(CAPTURE_LIMITS.maxNodes - ERROR_NODES - CONTEXT_NODES), maxArrayItems: 20 })
+        ? captureBounded(input.logs ?? {}, { maxBytes: ENVELOPE_LIMITS.logsBytes, budget: createNodeBudget(CAPTURE_LIMITS.maxNodes - ERROR_NODES - CONTEXT_NODES), maxArrayItems: 20, redactor: logsRedactor })
         : { value: {}, bytes: 2, nodes: 0, truncationCount: 0, reasons: {}, truncations: [] };
     const context = captureBounded(input.context ?? {}, {
         maxBytes: ENVELOPE_LIMITS.contextBytes,
         budget: createNodeBudget(CONTEXT_NODES),
         maxArrayItems: 10,
+        redactor,
     });
     const diagnostics = buildDiagnostics({ errors, logs, context });
     const hasError = allErrors.length > 0;

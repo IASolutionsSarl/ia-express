@@ -1,5 +1,9 @@
 import { createApp, createSSRApp, nextTick } from 'vue';
 import { setActivePinia } from 'pinia';
+import wwLibImport from '@/wwLib';
+import { createPinia } from 'pinia';
+import { createCompatibilityStore } from '@/compat';
+
 import axios from 'axios';
 import { VueCookieNext } from 'vue-cookie-next';
 import { isEqual, isEmpty, cloneDeep, get, set, merge } from 'lodash-es';
@@ -24,9 +28,6 @@ let browserRuntimeActivationError;
 
 /* wwFront:start */
 
-import wwLibImport from '@/wwLib';
-import { createPinia } from 'pinia';
-import { createCompatibilityStore } from '@/compat';
 import { initializeCurrentRouteRuntime, startCurrentRouteDataInitialization } from '@/_front/router.js';
 import { activateHydratedRuntime } from '@/_front/rendering/hydrationRuntime.ts';
 import { releaseClientIslandHydrationState } from '@/_front/rendering/clientIslandContext';
@@ -46,22 +47,21 @@ if (!isServerRendering && window.localStorage?.getItem('ww-app-theme') === 'dark
 else if (!isServerRendering && window.localStorage?.getItem('ww-app-theme') === 'light')
     document.documentElement.classList.remove('ww-app-theme-dark');
 
+/* wwFront:end */
+
 pinia = createPinia();
 setActivePinia(pinia);
 // Object.assign avoids a JS-inferred global declaration overriding the typed WwLib contract.
 Object.assign(globalThis, { wwLib: wwLibImport });
 wwLibImport.initializeStores(pinia);
 store = createCompatibilityStore();
-/* wwFront:end */
-
- 
 import wwElements from '@/_front/components/index.js';
 import { addMediaQueriesListener } from '../helpers/mediaQueriesListener.js';
 import globalServices from '@/_common/plugins/globalServices.js';
 
  
 import '@/assets/css';
-
+ 
 globalThis._ = {
     isEqual,
     isEmpty,
@@ -101,7 +101,7 @@ export function setupApp({ url } = {}) {
         /* wwFront:end */
 
  
-        await wwLib.initFront({
+         await wwLib.initFront({
             store,
             router,
             staticRendering: isStaticRendering,
@@ -111,7 +111,7 @@ export function setupApp({ url } = {}) {
         if (currentRenderMode === 'runtime') activateBrowserRuntime();
         /* wwFront:end */
  
-        app.use(router);
+         app.use(router);
 
         if (isServerRendering && url) {
             await router.push(url);
@@ -129,11 +129,11 @@ export async function mountApp() {
     try {
         await setupApp();
     } catch (error) {
-        if (isHydrating) restoreInitialEnvironment();
+         if (isHydrating) restoreInitialEnvironment();
         throw error;
     }
 
-    const element = document.getElementById('app');
+     const element = document.getElementById('app');
     if (isHydrating) {
         /* wwFront:start */
         const hydration = await activateHydratedRuntime({
@@ -158,7 +158,7 @@ export async function mountApp() {
 
     wwLib.$emit('wwLib:isMounted');
     wwLib.isMounted = true;
-
+ 
     return { app, pinia, router, store };
 }
 

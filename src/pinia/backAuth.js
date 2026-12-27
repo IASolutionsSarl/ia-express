@@ -9,7 +9,6 @@ export const useBackAuthStore = defineStore('backAuth', () => {
     const session = ref(undefined);
     const isAuthenticated = computed(() => !!user.value);
 
-    const envVariablesStore = wwLib.store.envVariables;
     const authIntegration = computed(() => projectAuth.value?.integration || null);
     const connectionId = computed(() => projectAuth.value?.connectionId || null);
     const authEnabled = computed(() => !!authIntegration.value);
@@ -52,14 +51,18 @@ export const useBackAuthStore = defineStore('backAuth', () => {
         user.value = _user;
     }
 
-    async function setAuthSession(_session, options = {}) {
-        session.value = _session;
-        localStorage.setItem('ww-auth-session', options.persist ? JSON.stringify(session.value) : '{}');
-        let isServerSetup = false;
+    function syncWithProjectServer() {
+        let isServerSetup;
          /* wwFront:start */
         isServerSetup = wwLib.store.websiteData.designInfo?.back?.isServerSetup?.[wwLib.getEnvironment()];
         /* wwFront:end */
-        if (isServerSetup) {
+        return isServerSetup;
+    }
+
+    async function setAuthSession(_session, options = {}) {
+        session.value = _session;
+        localStorage.setItem('ww-auth-session', options.persist ? JSON.stringify(session.value) : '{}');
+        if (syncWithProjectServer()) {
             await wwServerClient('/ww/auth/session', { method: 'POST', body: { session: _session } });
         }
         if (options.refresh) await refresh();
@@ -69,11 +72,7 @@ export const useBackAuthStore = defineStore('backAuth', () => {
         user.value = null;
         session.value = null;
         localStorage.removeItem('ww-auth-session');
-        let isServerSetup = false;
-         /* wwFront:start */
-        isServerSetup = wwLib.store.websiteData.designInfo?.back?.isServerSetup?.[wwLib.getEnvironment()];
-        /* wwFront:end */
-        if (isServerSetup) {
+        if (syncWithProjectServer()) {
             await wwServerClient('/ww/auth/session', { method: 'DELETE' });
         }
     }
